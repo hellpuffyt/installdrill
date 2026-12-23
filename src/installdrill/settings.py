@@ -35,41 +35,57 @@ UV_KEYS = """
     index-strategy prerelease resolution required-version
 """.split()
 PIP_KEYS = "uploaded-prior-to only-binary no-binary pre all-releases only-final prefer-binary".split()
-# Settings that are left out and cannot change which test package arrives.
-HARMLESS = """
-    access allowed-deprecated-versions audit audit-config audit-level auto-install-peers bin-links
-    browser cache cache-dir cache-max cache-min catalog catalog-mode catalogs child-concurrency
-    cleanup-unused-catalogs color commit-hooks dedupe-direct-deps dedupe-injected-deps
-    dedupe-peer-dependents dedupe-peers deploy-all-files depth editor email enable-pre-post-scripts
-    engine-strict extend-node-path fetch-retries fetch-retry-factor fetch-retry-maxtimeout
-    fetch-retry-mintimeout fetch-timeout foreground-scripts format-package-lock fund git git-checks
-    git-tag-version global-bin-dir global-dir global-prefix globalconfig heading hoist-pattern
-    http-proxy https-proxy ignore-workspace-root-check init-author-email init-author-name
-    init-author-url init-license init-module init-type init-version init.author.email
-    init.author.name init.author.url init.license init.module init.version install-strategy
-    legacy-peer-deps link-workspace-packages local-address local-prefix lockfile-version loglevel
-    logs-dir logs-max maxsockets message modules-dir network-concurrency no-proxy node-gyp
-    node-version noproxy npm-version omit optional overrides package-extensions
-    package-import-method patched-dependencies peer-dependency-rules prefer-offline prefix
-    production progress provenance proxy public-hoist-pattern reporter save save-peer
-    save-workspace-protocol shared-workspace-lockfile sign-git-commit sign-git-tag state-dir
-    store-dir strict-peer-dependencies strict-peer-deps strict-ssl supported-architectures
-    tag-version-prefix timing umask unicode update-config update-notifier virtual-store-dir
-    workspace-concurrency workspaces
-
-    add-bounds build-backend build-constraint-dependencies cache-keys check-url compile-bytecode
-    concurrent-builds concurrent-downloads concurrent-installs conflicts constraint-dependencies
-    credentials-dir default-groups dependency-groups dev-dependencies environments explicit-index
-    http-connect-timeout http-retries http-timeout link-mode managed managed-python native-tls
-    no-cache no-managed-python no-progress override-dependencies package pip project-environment
-    publish-url python python-bin-dir python-downloads python-install-dir python-install-mirror
-    python-preference required-environments run-recursion-depth sources system-certs system-python
-    tool-bin-dir tool-dir trusted-publishing workspace
-
-    allow-insecure-host break-system-packages default-timeout disable-pip-version-check editable e
-    hash require-hashes log no-cache-dir no-color no-input no-warn-script-location progress-bar quiet
-    require-virtualenv retries root-user-action target timeout trusted-host verbose
-""".split()
+# Settings that are left out although they are harmless: they cannot change which test package arrives.
+# Each was looked up in the package manager's own documentation on 23 December 2026. "explicit-index"
+# stands for an index with `explicit = true`. Those that `npm run` and `uv run` set by themselves are
+# not documented; tests/test_installs.py tries them.
+SET_BY_RUNNERS = {"npm": ["npm-version", "local-prefix", "global-prefix"], "uv": ["run-recursion-depth"]}
+HARMLESS = {
+    "npm": """
+        access allowed-deprecated-versions audit audit-config audit-level auth-type
+        auto-install-peers bin-links browser ca cache cache-dir cache-max cache-min cafile catalog
+        catalog-mode catalogs cert child-concurrency color commit-hooks dedupe-direct-deps
+        deploy-all-files depth editor enable-pre-post-scripts engine-strict extend-node-path
+        fetch-retries fetch-retry-factor fetch-retry-maxtimeout fetch-retry-mintimeout fetch-timeout
+        foreground-scripts format-package-lock fund git git-checks git-tag-version global-bin-dir
+        global-dir globalconfig heading hoist-pattern http-proxy https-proxy
+        ignore-workspace-root-check init-author-email init-author-name init-author-url init-license
+        init-module init-type init-version init.author.email init.author.name init.author.url
+        init.license init.module init.version key legacy-peer-deps link-workspace-packages
+        local-address loglevel logs-dir logs-max maxsockets message modules-dir network-concurrency
+        no-proxy node-gyp node-version noproxy omit optional overrides package-extensions
+        package-import-method patched-dependencies peer-dependency-rules prefer-offline prefix
+        production progress provenance proxy public-hoist-pattern reporter save save-peer
+        save-workspace-protocol shared-workspace-lockfile sign-git-commit sign-git-tag state-dir
+        store-dir strict-peer-dependencies strict-peer-deps strict-ssl supported-architectures
+        tag-version-prefix timing umask unicode update-config update-notifier user-agent userconfig
+        virtual-store-dir workspace-concurrency workspaces
+    """.split(),
+    "uv": """
+        add-bounds allow-insecure-host build-backend build-constraint-dependencies cache-dir cache-keys
+        check-url compile-bytecode http-proxy https-proxy no-proxy
+        concurrent-builds concurrent-downloads concurrent-installs conflicts constraint-dependencies
+        credentials-dir default-groups dependency-groups dev-dependencies environments
+        explicit-index http-connect-timeout http-retries http-timeout keyring-provider link-mode
+        managed managed-python no-cache no-managed-python no-progress override-dependencies package
+        pip project-environment publish-url python python-bin-dir python-downloads
+        python-install-dir python-install-mirror python-preference required-environments sources
+        system-certs system-python tool-bin-dir tool-dir trusted-publishing workspace
+    """.split(),
+    "pip": """
+        break-system-packages cache-dir cert client-cert
+        disable-pip-version-check e editable hash keyring-provider log no-cache-dir no-color
+        no-input no-warn-script-location prefix progress-bar proxy python quiet require-hashes
+        require-virtualenv retries root-user-action target timeout trusted-host user verbose
+    """.split(),
+}
+# The names that the documentation gives to credentials. Any other name that only looks like one is
+# hidden as well, but it could be a setting that matters.
+CREDENTIALS = re.compile(
+    r"(?://\S+:|[._-]*)(?:_auth|_?authtoken|_?password|username|email|certfile|keyfile|tokenhelper)"
+    r"|index-.+-(?:username|password)|publish-(?:username|password|token)",
+    re.I,
+)
 PUBLIC_HOSTS = {"pypi.org", "pypi.python.org", "registry.npmjs.org", "registry.yarnpkg.com"}
 
 
@@ -81,13 +97,16 @@ def plain(key: str) -> str:
 _NPM = {plain(k) for k in NPM_KEYS}
 _UV = {plain(k) for k in UV_KEYS}
 _PIP = {plain(k) for k in PIP_KEYS}
-_HARMLESS = {plain(k) for k in HARMLESS}
+_HARMLESS = {
+    family: {plain(k) for k in [*keys, *SET_BY_RUNNERS.get(family, [])]} for family, keys in HARMLESS.items()
+}
 
 
 @dataclass
 class Settings:
     """What was found, for one package manager."""
 
+    family: str = "npm"  # or "uv" or "pip"; pnpm belongs to npm
     used: list[str] = field(default_factory=list)
     left_out: list[str] = field(default_factory=list)
     doubts: list[str] = field(default_factory=list)  # left out, and may weaken a protection
@@ -102,14 +121,16 @@ class Settings:
         self.used.append(f"{key} ({place})")
         self.values.append((place, plain(key), value))
 
-    def drop(self, place: str, key: str) -> None:
-        """Only the name is noted. Names that contain a server address are not shown either."""
-        odd = not re.fullmatch(r"-{0,2}[A-Za-z][\w.-]{0,40}", key)
-        credential = re.search(r"auth|passw|token|user|secret|cert|key", key, re.I)
-        harmless = credential or plain(key.removeprefix("pnpm.")) in _HARMLESS
-        if odd or credential:
-            key = "a credential or an unreadable line"
-        note = f"{key} ({place})"
+    def drop(self, place: str, key: str, line: int = 0) -> None:
+        """Only the name is noted. A name that could be or contain a credential is described instead."""
+        harmless = plain(key.removeprefix("pnpm.").lstrip("-")) in _HARMLESS[self.family]
+        if CREDENTIALS.fullmatch(key):
+            harmless, key = True, "a credential"
+        elif not harmless and re.search(r"auth|passw|token|user|secret|cert|key", key, re.I):
+            key = "a setting whose name is hidden because it looks like a credential"
+        elif not re.fullmatch(r"-{0,2}[A-Za-z][\w.-]{0,40}", key):
+            key = "a line that installdrill cannot read"
+        note = f"{key} ({place}{f', line {line}' if line else ''})"
         if not harmless and note not in self.doubts:
             self.doubts.append(note)
         if note not in self.left_out:
@@ -128,7 +149,7 @@ def npmrc(text: str, place: str, registry: str, found: Settings) -> str:
     """The line for the default registry is not included, see `npm_registry`."""
     lines = []
     default = ""
-    for raw in re.split(r"[\r\n]+", text):
+    for number, raw in enumerate(re.split(r"\r\n|\r|\n", text), 1):
         if not raw.strip() or raw.strip()[0] in "#;":
             continue
         if re.fullmatch(r"\[[^\]]*\]\s*", raw):
@@ -140,7 +161,7 @@ def npmrc(text: str, place: str, registry: str, found: Settings) -> str:
         scope = re.fullmatch(r"(@[\w.~-]+):registry", key)
         if key == "registry" or key.endswith(":registry"):
             if not value or "${" in value or not (scope or key == "registry"):
-                found.drop(place, "registry")
+                found.drop(place, "registry", number)
             elif scope:
                 lines.append(f"{key}={_npm_root(value, registry)}")
                 found.scopes.add(scope[1])
@@ -152,7 +173,7 @@ def npmrc(text: str, place: str, registry: str, found: Settings) -> str:
             lines.append(f"{key}={value}" if equals else key)
             found.keep(place, key.removesuffix("[]"), value.strip("\"'") or "true")
         else:
-            found.drop(place, key if equals else "")
+            found.drop(place, key if equals else "", number)
     found.npm_registry = found.npm_registry or default
     return "\n".join([*lines, ""])
 
@@ -368,7 +389,7 @@ def pip_settings(
             found.drop(place, key)
     options = []
     place = "requirements.txt"
-    for line in requirements.splitlines():
+    for number, line in enumerate(requirements.splitlines(), 1):
         match = re.match(r"\s*(--?[a-z-]+)(?:[ =]+(.*?))?\s*(?:\s#.*)?$", line)
         if not match:
             continue
@@ -383,7 +404,7 @@ def pip_settings(
             options.append(f"{flag} {value}".strip())
             found.keep(place, flag.lstrip("-"), value or "true")
         else:
-            found.drop(place, flag)
+            found.drop(place, flag, number)
     env["PIP_INDEX_URL"] = pypi_root(index, registry, found)
     if extra.split():
         env["PIP_EXTRA_INDEX_URL"] = " ".join(pypi_root(url, registry, found) for url in extra.split())

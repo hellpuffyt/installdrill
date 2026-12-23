@@ -33,8 +33,9 @@ Each promise has a test in `tests/test_safety.py`.
 
 Only settings that are named in `settings.py` are copied. Registry addresses are replaced, with any
 user name and password in them. A value that contains an address or `${VARIABLE}` is not copied. The report
-names settings that were left out, but not their values, and hides names that look like a credential
-or contain a server address. `.pnpmfile.cjs`, `.pnpmfile.mjs`, the `scripts` of your `package.json`
+names settings that were left out, but not their values. Names that look like a credential or contain a
+server address are not shown, only that there was one and where. Unless it is one of the credential names
+in the package managers' documentation, such as `_authToken`, no check can end as "held" then. `.pnpmfile.cjs`, `.pnpmfile.mjs`, the `scripts` of your `package.json`
 and your build settings are never copied, so they do not run.
 
 **One file of the project does run:** if there is a `.venv/bin/pip` or `venv/bin/pip`, that is the pip

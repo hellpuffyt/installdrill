@@ -7,6 +7,7 @@ from shlex import quote
 import pytest
 from conftest import World, need, need_pnpm
 
+from installdrill import settings
 from installdrill.managers import Manager
 
 THROUGH, HELD, NONE = "got through", "held", "not applicable"
@@ -172,7 +173,7 @@ def test_a_left_out_setting_that_may_weaken_a_check_is_not_a_pass(world: World) 
     report = world.drill("npm", checks=("script",))
     check = report["managers"][0]["checks"][0]
     assert (check["verdict"], report["exit_code"]) == ("inconclusive", 2)
-    assert check["detail"].endswith("may weaken it: ignore-scripts (project .npmrc)")
+    assert check["detail"].endswith("may weaken it: ignore-scripts (project .npmrc, line 1)")
 
 
 def test_minutes_that_were_meant_as_days(world: World) -> None:
@@ -232,3 +233,31 @@ def test_the_pip_of_the_project_is_used_but_never_reads_the_real_home(world: Wor
     assert world.verdicts("pip", checks=("fresh",)) == {"fresh": HELD}
     assert used == [str(world.project / "venv/bin/pip")]
     assert asked == [real]
+
+
+@pytest.mark.parametrize("manager", ["npm", "uv"])
+def test_undocumented_variables_of_npm_run_and_uv_run_change_nothing(world: World, manager: str) -> None:
+    """The drill leaves them out as harmless. Here they are copied, and the settings still hold."""
+    need(manager)
+    world.write(
+        {
+            "project/package.json": "{}",
+            "project/.npmrc": "min-release-age=7\nignore-scripts=true\n",
+            "project/uv.toml": UV_WEEK,
+        }
+    )
+    values = {
+        "npm_config_npm_version": "11.17.0",
+        "npm_config_local_prefix": str(world.project),
+        "npm_config_global_prefix": str(world.home),
+        "UV_RUN_RECURSION_DEPTH": "1",
+    }
+    for name, value in values.items():
+        world.monkeypatch.setenv(name, value)
+    table = "_NPM" if manager == "npm" else "_UV"
+    extra = {settings.plain(key) for key in settings.SET_BY_RUNNERS[manager]}
+    world.monkeypatch.setattr(settings, table, getattr(settings, table) | extra)
+    entry = world.drill(manager, checks=("fresh", "script"))["managers"][0]
+    copied = " ".join(entry["settings_copied"])
+    assert all(key in copied for key in settings.SET_BY_RUNNERS[manager])
+    assert [check["verdict"] for check in entry["checks"]] == [HELD, HELD]

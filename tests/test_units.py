@@ -48,7 +48,23 @@ def test_unknown_and_unsafe_settings_stay_out() -> None:
     copied = settings.npmrc(text, "here", "http://127.0.0.1:1", found)
     assert copied == "ignore-scripts=true\n"
     assert "npm_token_without_equals" not in " ".join(found.left_out)
-    assert "save-prefix (here)" in found.left_out
+    assert "save-prefix (here, line 2)" in found.left_out
+    assert "a credential (here, line 1)" in found.left_out
+    assert "a line that installdrill cannot read (here, line 4)" in found.doubts
+
+
+def test_a_hidden_name_is_reported_and_only_a_known_credential_is_harmless() -> None:
+    found = Settings()
+    text = "//npm.acme.example/:_authToken=x\n\n_password=x\nskip-key-check=true\ncafile=/x\n"
+    settings.npmrc(text, "here", "http://127.0.0.1:1", found)
+    hidden = "a setting whose name is hidden because it looks like a credential (here, line 4)"
+    assert found.left_out == [
+        "a credential (here, line 1)",
+        "a credential (here, line 3)",
+        hidden,
+        "cafile (here, line 5)",
+    ]
+    assert found.doubts == [hidden]
 
 
 def test_yaml_blocks() -> None:
@@ -96,7 +112,7 @@ def test_npmrc_syntax() -> None:
     assert found.npm_registry == "http://127.0.0.1:1/npm-private/"
     assert found.scopes == set()
     assert "\x1b" not in "".join(found.left_out)
-    assert found.doubts == ["registry (here)"]
+    assert found.doubts == ["registry (here, line 5)"]
     assert "everything below a [section] line, which is ignored (here)" in found.left_out
 
 
@@ -105,9 +121,12 @@ def test_environment_settings_that_are_not_copied_are_named() -> None:
     npm = {"npm_config_user_agent": "x", "npm_config_tag": "next", "NPM_CONFIG_REGISTRY": "https://a.example"}
     assert settings.npm_environment(npm, "http://127.0.0.1:1", found) == {}
     assert found.npm_registry == "http://127.0.0.1:1/npm-private/"
+    assert found.doubts == ["tag (environment)"]
+    found = Settings("uv")
     uv = {"UV_NO_VERIFY_HASHES": "1", "UV_CACHE_DIR": "/x", "UV_INDEX_ACME_PASSWORD": "x"}
     assert settings.uv_environment(uv, found) == {}
-    assert found.doubts == ["tag (environment)", "no-verify-hashes (environment)"]
+    assert found.doubts == ["no-verify-hashes (environment)"]
+    assert found.left_out[1:] == ["cache-dir (environment)", "a credential (environment)"]
 
 
 def test_the_cooldown_is_shown_in_its_own_unit() -> None:
@@ -125,10 +144,10 @@ def test_the_cooldown_is_shown_in_its_own_unit() -> None:
 
 def test_pip_priority() -> None:
     listed = "global.only-binary='one'\ninstall.only-binary='two'\n:env:.pre='1'\nglobal.cert='/x'\n"
-    found = Settings()
+    found = Settings("pip")
     lines = "requests==1 \\\n    --hash=sha256:00\n--pre\n-r more.txt\n"
     env, options = settings.pip_settings(listed, lines, "http://127.0.0.1:1", found)
-    assert found.doubts == ["-r (requirements.txt)"]
+    assert found.doubts == ["-r (requirements.txt, line 4)"]
     assert env["PIP_ONLY_BINARY"] == "two"
     assert env["PIP_INDEX_URL"] == "http://127.0.0.1:1/pypi/"
     assert options == ["--pre"]

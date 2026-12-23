@@ -156,7 +156,9 @@ somebody already put in a reviewed lockfile. The report says what arrived; you d
   system refuses the connection. Then the report cannot name the host, and shows the failed install.
 - Settings are copied from a list of known names, and registry addresses are replaced. Credentials are
   not copied. The report names settings that were left out. If one of them is not known to be harmless,
-  no check can end as "held": it is inconclusive, and the exit code is not 0.
+  no check can end as "held": it is inconclusive, and the exit code is not 0. If a name looks like a
+  credential, the report hides it but still says that something was left out, and gives the line in
+  `.npmrc` and `requirements.txt`, so that you can look.
 - The temporary directory is removed at the end, also after Ctrl-C, `SIGTERM` or a closed terminal. After
   `kill -9` (`SIGKILL`) nothing can clean up: a directory `installdrill-*` stays in your temporary
   directory, and the last install may run on for a few seconds. You can delete the directory.

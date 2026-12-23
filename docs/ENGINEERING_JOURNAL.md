@@ -100,6 +100,12 @@ let the package in. Each case was reproduced with a test that failed on the old 
 - **The general cause** was that a setting could be left out and the check could still pass. Now
   every such setting blocks "held", unless it is in a list of harmless ones. An unknown setting is not
   harmless. The cost is more inconclusive results, for example for every project with a `.pnpmfile.cjs`.
+- **The list of harmless settings** was then checked, name by name, against the documentation of npm, pnpm, uv
+  and pip. Eight names were removed, because they were not documented or could change the resolution or the
+  layout. Four variables that `npm run` and `uv run` set by themselves are not documented; a test copies them into a
+  drill, and the settings still hold. For the others the reason is the documented purpose, not a test.
+- **Hidden names:** every name that looked like a credential was first taken as harmless. Now only the
+  credential names in the documentation are, and the report always says that something was hidden.
 
 Also fixed: YAML files that are indented as a whole or written on one line lost their settings; a private
 default registry gave a false alarm in `lookalike`; a comment after a value in `.npmrc` was not

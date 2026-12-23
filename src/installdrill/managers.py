@@ -303,6 +303,7 @@ class Uv(Manager):
 
     def load(self) -> None:
         drill, registry, found = self.drill, self.drill.registry.url, self.found
+        found.family = "uv"
         self.env = settings.uv_environment(drill.environ, found)
         project = drill.project
         config = Path(drill.environ.get("XDG_CONFIG_HOME") or drill.home / ".config")
@@ -376,6 +377,7 @@ class Pip(Manager):
     options: list[str]
 
     def load(self) -> None:
+        self.found.family = "pip"
         # The project's own pip is not asked, because it could be any program. A settings file in its
         # environment has priority over the user's, just like PIP_CONFIG_FILE.
         pip, extra = self.trusted("pip3", "pip"), {}
