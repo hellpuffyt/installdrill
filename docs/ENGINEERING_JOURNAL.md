@@ -101,17 +101,17 @@ it, and no check passes.
 
 ## 9. Test runs, 23 December 2026, macOS 27.0.1
 
-There are 49 tests. **The last version has not had a complete run in one piece yet.**
+All 52 tests passed on version `3ebd7b1`, in two jobs, with npm 11.17.0, pnpm 9.15.9, 10.33.0 and
+11.17.0, uv 0.12.15 and pip 26.3. None was skipped. Later commits change only documents.
 
-| Version | What ran | Result |
-|---|---|---|
-| before the second lockfile step and the Linux code (48 tests) | everything | `48 passed in 108.45s` |
-| `62878e4` | in five parts | 46 passed; the three tests for pnpm 10 and 11 were cut off by a time limit on a busy machine |
-| `d291d9b` | everything, stopped after 178 seconds on a busy machine | 25 passed, none failed, 24 not reached |
+```text
+$ python tests -q --durations=3 tests/test_installs.py
+16 passed in 132.39s (0:02:12)
+$ python tests -q --durations=3 tests/test_safety.py tests/test_units.py
+36 passed in 53.11s
+```
 
-The 25 include all 16 install tests, the credential tests and the sandbox tests. The 24 that were not
-reached had passed at `62878e4`. The code between the two versions differs in the server's queue length, the
-pauses between retries and the choice of the error line that is shown.
+Earlier runs on a very busy machine were cut off by a time limit of 178 seconds. No test had failed in them.
 
 ## 10. Licences
 

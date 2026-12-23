@@ -20,7 +20,7 @@ ruff check . && ruff format --check . && mypy
 python tests
 ```
 
-The full run makes many real installs and takes about two minutes. `python tests
+The full run makes many real installs and takes about three minutes. `python tests
 tests/test_units.py` takes a few seconds. On Linux use `python tests`, not `pytest`, because it first
 enters the network namespace that a drill needs.
 
