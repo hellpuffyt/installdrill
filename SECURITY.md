@@ -1,0 +1,50 @@
+# Security
+
+## Reporting a problem in installdrill
+
+Use GitHub's private vulnerability reporting: the **Security** tab of this repository, then
+**Report a vulnerability**. Please do not open a public issue for it. Only the latest version gets
+fixes.
+
+What counts: any way in which a drill sends traffic off the machine, changes something outside its
+temporary directory, copies or prints a credential, or reports "held" for a package that arrived.
+
+A weakness in npm, pnpm, uv or pip belongs to the maintainers of that project, not here.
+
+## What the tool promises, and what enforces it
+
+| Promise | macOS | Linux (not yet run, see the README) |
+|---|---|---|
+| Nothing leaves loopback during a drill | `sandbox-exec` rule, applied by the kernel to every package manager and its children | a network namespace that has only a loopback device |
+| Nothing outside the temporary directory is written | `sandbox-exec` rule | redirected home, cache and temporary directories only; the kernel does not enforce it |
+| Credentials are not used | settings are copied from a list of known names, the environment is built from nothing, and the usual credential files cannot be read | the same, but the files are not blocked |
+| Test packages do nothing but write one marker file | the package source, in `canary.py` | the same |
+
+Before the first install, the tool tries to open a connection to 192.0.2.1, an address reserved for
+documentation. On macOS it also tries to write a file outside the temporary directory. If the system
+does not refuse, nothing is installed and the exit code is 2. There is no option to skip this.
+
+Each promise has a test in `tests/test_safety.py`.
+
+## Settings and credentials
+
+Only settings that are named in `settings.py` are copied. Registry addresses are replaced, with any
+user name and password in them. A value that contains an address or `${VARIABLE}` is not copied. The report
+names settings that were left out, but not their values, and hides names that look like a credential
+or contain a server address. `.pnpmfile.cjs`, `.pnpmfile.mjs`, the `scripts` of your `package.json`
+and your build settings are never copied, so none of your code runs.
+
+Two commands read your real settings, inside the same sandbox but with your real home directory:
+`npm config get globalconfig` and `pip config list`. Their output stays in memory.
+
+## Limits of that control
+
+- Programs that already listen on loopback can be reached during a drill. If one of them forwards
+  traffic, such as a local proxy, a package manager could use it. The drill does not copy proxy
+  settings, so this would take a package manager that finds such a program by itself.
+- The sandbox does not block messages to macOS system services that could use the network on behalf of
+  a program. None of the tested package managers was seen to do that, and this was not studied further.
+- On Linux, a system that resolves names through a Unix socket could still send a name lookup.
+- The package managers under test run with your permissions apart from these rules. The drill does not
+  protect you from a package manager that is itself malicious.
+- The report contains names of settings and private npm scopes. Read it before you publish it.

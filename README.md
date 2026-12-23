@@ -1,0 +1,237 @@
+# installdrill
+
+Installs harmless test packages from a local registry using your own project's settings, and shows
+which ones got through.
+
+[fencegap](https://github.com/ahmadjehad2000/fencegap) publishes a general table of which commands
+obey a cooldown, and
+[supply-chain-hardening](https://github.com/echennells/supply-chain-hardening) configures and checks
+a host; this makes real installs under your configuration and records what arrived.
+
+```text
+$ installdrill examples/pnpm
+pnpm 11.17.0
+  cooldown of 7 days: minimum-release-age in project .npmrc
+  copied: packageManager (package.json), minimum-release-age (project .npmrc)
+  fresh       GOT THROUGH     version 1.0.6, published 1.5 days ago, was installed
+  transitive  GOT THROUGH     version 1.0.6, published 1.5 days ago, was installed
+  lockfile    GOT THROUGH     version 1.0.4, published 6.3 days ago, was installed
+  runner      GOT THROUGH     version 1.0.6, published 1.5 days ago, ran
+  script      held            installed, but its code did not run
+  tampered    held            nothing was installed; exit code 1: [ERR_PNPM_TARBALL_INTEGRITY] Got
+                              unexpected checksum for "http://127.0.0.1:50181/npm/installdrill-
+                              control/-/installdrill
+  lookalike   not applicable  no scope has its own registry; name one with --scope
+
+4 got through, 2 held, 1 not applicable
+```
+
+The settings file in this example is meant to keep out versions younger than seven days. pnpm 11
+[reads that setting from `pnpm-workspace.yaml`](https://pnpm.io/settings/dependency-resolution#minimumreleaseage),
+not from `.npmrc`, so its built-in limit of one day applied instead. A package that is one hour old would
+have been stopped, which is why the drill offers versions of several ages.
+
+## The problem
+
+A cooldown, blocked install scripts and a private registry all depend on a few lines of settings. The
+names and units differ between tools and versions, some commands read other files than you expect,
+and a wrong line usually gives no error. You see that it did not work when a bad package arrives.
+
+installdrill tries it with packages that do no harm.
+
+## Checks
+
+| Check | What is tried | npm | pnpm | uv | pip |
+|---|---|---|---|---|---|
+| `fresh` | a package whose newest version is an hour old | `install` | `add` | `add` | `install` |
+| `transitive` | an old package that depends on it | `install` | `add` | `add` | `install` |
+| `lockfile` | a lockfile that already names a version that is too new | `ci` | `install --frozen-lockfile` | `sync --frozen` | `==` in a requirements file |
+| `runner` | running it once without installing it | `npx` | `dlx` | `uvx` | – |
+| `script` | a package that runs code during the install (Python: a source package with a build step) | `install` | `add` | `add` | `install` |
+| `tampered` | a locked package whose bytes changed later | `ci` | `install --frozen-lockfile` | `sync --frozen` | – |
+| `lookalike` | a private name that also exists, with a higher version, on the public registry | `install` | `add` | `add` | `install` |
+
+Each check ends in one of four ways:
+
+- **got through**: the package arrived, or its code ran.
+- **held**: it did not, and two controls passed. A plain old package arrived under the same settings,
+  and the test package arrives when the protections are off. (`tampered` and `lookalike` use other
+  controls, described in the [journal](docs/ENGINEERING_JOURNAL.md).)
+- **inconclusive**: a control failed, or the package manager asked for a host outside the drill.
+- **not applicable**: for example, no private registry is set.
+
+"Got through" is not always a mistake in your settings. Many teams accept a new version that
+somebody already put in a reviewed lockfile. The report says what arrived; you decide if that is right.
+
+## Install
+
+You need Python 3.11 or later. There are no other dependencies. The package is not on PyPI.
+
+```sh
+git clone https://github.com/hellpuffyt/installdrill.git
+cd installdrill
+python3 -m venv .venv
+. .venv/bin/activate
+pip install .
+```
+
+**macOS** is tested. **Linux** support is written but has not been run yet: it waits for the first
+run of this repository's CI. It needs `unshare` and permission to create user namespaces. Windows is
+not supported. The tool stops with exit code 2 if it cannot prove that installs stay on loopback.
+
+## Use
+
+```sh
+installdrill                         # the project in the current directory
+installdrill path/to/project --json
+installdrill --manager npm --check fresh --check script
+installdrill --scope @acme           # is this private scope looked up on the public registry?
+```
+
+Point it at the directory that holds the lockfile and the settings. It recognises the package
+managers from the files there, and copies their settings from the project, your user account, the
+system and the environment.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | every check that applies held |
+| 1 | something got through |
+| 2 | no reliable answer: a check was inconclusive, a package manager in use was not tested, or the command was wrong |
+
+If you use Yarn, Bun, Deno, Poetry, PDM, Pipenv, Cargo, Go, Bundler or Composer in the project, the
+report lists it as `NOT TESTED` and the exit code is not 0, unless you choose with `--manager`.
+
+In CI, name the checks that must hold:
+
+```sh
+installdrill --check fresh --check transitive --check script
+```
+
+<details><summary>A report as JSON (`installdrill examples/uv --check script --json`)</summary>
+
+```json
+{
+  "installdrill": "0.1.0",
+  "managers": [
+    {
+      "manager": "uv",
+      "version": "0.12.15",
+      "cooldown": {
+        "days": 7.0,
+        "setting": "exclude-newer in pyproject.toml",
+        "own_setting": true
+      },
+      "settings_copied": [
+        "exclude-newer (pyproject.toml)",
+        "no-build (pyproject.toml)"
+      ],
+      "settings_left_out": [],
+      "checks": [
+        {
+          "check": "script",
+          "verdict": "held",
+          "detail": "nothing was installed; exit code 1: error: Failed to add dependencies",
+          "command": "uv add installdrill-script",
+          "outside": []
+        }
+      ]
+    }
+  ],
+  "not_tested": [],
+  "exit_code": 0
+}
+```
+
+`outside` lists hosts that the package manager asked for. They were refused.
+</details>
+
+## What it does to your machine
+
+- It works in a temporary directory with its own home directory, caches and a small generated project.
+  Your dependencies are not installed and your scripts do not run.
+- The system blocks every connection that is not loopback, and on macOS every write outside the
+  temporary directory.
+- A package manager that falls back to a public registry reaches a tripwire instead. The host is
+  named in the report, and the check cannot pass.
+- Settings are copied from a list of known names, and registry addresses are replaced. Credentials are
+  not copied. The report names settings that were left out.
+
+What enforces each point, and where it ends, is in [SECURITY.md](SECURITY.md).
+
+## What was really run
+
+On 23 December 2026, on macOS 27.0.1 (Apple silicon), by `tools/matrix.py`:
+
+| Manager | Settings | fresh | transitive | lockfile | runner | script | tampered |
+|---|---|---|---|---|---|---|---|
+| npm 11.17.0 | none | **got through** | **got through** | **got through** | **got through** | **got through** | held |
+| npm 11.17.0 | `.npmrc`: `min-release-age=7` | held | held | **got through** | held | **got through** | held |
+| npm 11.17.0 | `.npmrc`: `ignore-scripts=true` | **got through** | **got through** | **got through** | **got through** | held | held |
+| pnpm 9.15.9 | none | **got through** | **got through** | **got through** | **got through** | **got through** | held |
+| pnpm 10.33.0 | none | **got through** | **got through** | **got through** | **got through** | held | held |
+| pnpm 10.33.0 | `pnpm-workspace.yaml`: `minimumReleaseAge: 10080` | held | held | **got through** | **got through** | held | held |
+| pnpm 11.17.0 | none | held | held | held | held | held | held |
+| pnpm 11.17.0 | `pnpm-workspace.yaml`: `minimumReleaseAge: 10080` | held | held | held | held | held | held |
+| pnpm 11.17.0 | `.npmrc`: `minimum-release-age=10080` | **got through** | **got through** | **got through** | **got through** | held | held |
+| uv 0.12.15 | none | **got through** | **got through** | **got through** | **got through** | **got through** | held |
+| uv 0.12.15 | `uv.toml`: `exclude-newer = "7 days"` | held | held | **got through** | **got through** | **got through** | held |
+| uv 0.12.15 | `uv.toml`: `no-build = true` | **got through** | **got through** | **got through** | **got through** | held | held |
+| pip 26.3 | none | **got through** | **got through** | **got through** | n/a | **got through** | n/a |
+| pip 26.3 | `PIP_UPLOADED_PRIOR_TO=P7D` | held | held | held | n/a | **got through** | n/a |
+| pip 26.3 | `PIP_ONLY_BINARY=:all:` | **got through** | **got through** | **got through** | n/a | held | n/a |
+
+n/a: the package manager has no such command, or the check does not cover it. `lookalike` is not in
+the table because it needs a private registry; the tests cover it for all four.
+
+Notes on these results:
+
+- `npm ci` and `uv sync --frozen` install what the lockfile names, whatever its age. So does pnpm
+  10.33.0. pnpm 11.17.0 also checks the lockfile and stops with an error. In some runs the package's files
+  were already on disk by then, and the report says so.
+- `uvx` does not read project settings. This is
+  [documented](https://docs.astral.sh/uv/concepts/configuration-files/): `exclude-newer` in your
+  user-level `uv.toml` does reach it.
+- pnpm 10.33.0 did not apply the project's cooldown to `pnpm dlx`; pnpm 11.17.0 did.
+
+**Not run:** Linux, other versions of these package managers (npm 12, for example), pnpm installed
+without Corepack, and every package manager that the report lists as not tested.
+
+## Limits
+
+- **"Held" is not proof of safety.** It means that these packages, with this version, did not get through.
+- **One command per check.** `npm install -g`, `npm update`, `uv pip install`, `uv tool install` and
+  others may behave differently. fencegap covers more commands for cooldowns.
+- **Settings in parent directories are not found**, and neither are settings of single workspace members.
+- **Command-line options in your scripts or CI files are not seen**, such as `npm ci --ignore-scripts`.
+- **Settings outside the list are not copied.** They are named under "left out". Examples are
+  `[tool.uv.pip]`, explicit uv indexes, `overrides` and `.pnpmfile.cjs`. Exceptions for
+  package names only matter if they match `installdrill-*`.
+- **Your private registry is not contacted.** If it blocks new packages itself, the drill cannot see that.
+- **pip:** requirements files with hashes, constraints files and `find-links` are not covered.
+- **Scripts:** `postinstall` and Python build steps are tried. `binding.gyp`, git dependencies and
+  `.pth` files are not.
+- **Version managers:** Corepack works if it already has the version that `package.json` names. Other
+  tools that place a small launcher on the `PATH` may not start with a temporary home directory. The
+  package manager is then reported as not tested.
+
+## Compared with other tools
+
+Read on 23 December 2026.
+
+- **fencegap**: a table of npm, pnpm, Yarn and Bun commands against the settings files, from real installs. Use it
+  to look up how a command behaves in general. It covers Yarn, Bun and global installs, and this tool does not.
+- **supply-chain-hardening**: sets up protections for many package managers on a host and verifies
+  that they are active. Its verifier mostly asks each tool for its settings and tries a few things
+  directly. By design it does not install packages from a registry.
+- Others, such as [gestate](https://github.com/lincolnloop/gestate), write or check cooldown settings.
+
+Finding cooldowns that are ignored, and checking that settings are active, are not new. The tools
+above did both first.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and the [code of conduct](CODE_OF_CONDUCT.md).
+
+## Licence
+
+[MIT](LICENSE).
