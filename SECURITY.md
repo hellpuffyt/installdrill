@@ -24,6 +24,9 @@ Before the first install, the tool tries to open a connection to 192.0.2.1, an a
 documentation. On macOS it also tries to write a file outside the temporary directory. If the system
 does not refuse, nothing is installed and the exit code is 2. There is no option to skip this.
 
+An outside host is named in the report only if the package manager honours the proxy variables. A
+direct connection is refused by the system without a trace that the tool could show.
+
 Each promise has a test in `tests/test_safety.py`.
 
 ## Settings and credentials

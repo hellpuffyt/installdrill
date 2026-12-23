@@ -92,6 +92,6 @@ it, and no check passes.
 ## 8. Not done
 
 - **Linux has not been run.** The namespace code is there and must pass the same proof before a
-  drill. A first trial in a container ended before any test because the disk was full. CI is the first real run.
+  drill. CI will be the first real run.
 - `npm install -g`, Yarn, Bun and Deno.
 - npm 12 and newer pnpm versions.

@@ -151,8 +151,9 @@ installdrill --check fresh --check transitive --check script
   Your dependencies are not installed and your scripts do not run.
 - The system blocks every connection that is not loopback, and on macOS every write outside the
   temporary directory.
-- A package manager that falls back to a public registry reaches a tripwire instead. The host is
-  named in the report, and the check cannot pass.
+- A package manager that falls back to a public registry is sent to a tripwire by the usual proxy
+  variables. The report names the host, and the check cannot pass. If it ignores those variables, the
+  system refuses the connection. Then the report cannot name the host, and shows the failed install.
 - Settings are copied from a list of known names, and registry addresses are replaced. Credentials are
   not copied. The report names settings that were left out.
 
