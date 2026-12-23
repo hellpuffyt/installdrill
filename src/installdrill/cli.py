@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import signal
 import sys
 import tempfile
 import textwrap
@@ -50,6 +51,8 @@ def parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     args = parser().parse_args(argv)
+    # Ends like Ctrl-C, so that a time limit in CI does not leave the temporary directory behind.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     try:
         enter_namespace(["-m", "installdrill", *argv])
         report = drill(args.project.resolve(), args.manager, args.check or list(CHECKS), args.scope)

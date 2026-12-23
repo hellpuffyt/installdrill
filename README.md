@@ -2,7 +2,6 @@
 
 Installs harmless test packages from a local registry using your own project's settings, and shows
 which ones got through.
-
 [fencegap](https://github.com/ahmadjehad2000/fencegap) publishes a general table of which commands
 obey a cooldown, and
 [supply-chain-hardening](https://github.com/echennells/supply-chain-hardening) configures and checks
@@ -212,7 +211,6 @@ without Corepack, and every package manager that the report lists as not tested.
 - **Scripts:** `postinstall` and Python build steps are tried. `binding.gyp`, git dependencies and
   `.pth` files are not.
 - **Busy machines:** a command that takes more than 60 seconds is stopped, and the check is inconclusive.
-- **If you kill the tool** (`kill`, or a time limit in CI), its temporary directory stays behind. Ctrl-C removes it.
 - **Version managers:** Corepack works if it already has the version that `package.json` names. Other
   tools that place a small launcher on the `PATH` may not start with a temporary home directory. The
   package manager is then reported as not tested.

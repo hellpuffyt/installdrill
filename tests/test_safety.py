@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -194,6 +195,21 @@ def test_test_packages_only_write_their_marker(world: World) -> None:
     source = folder / "installdrill_script-1.0.0"
     subprocess.run([sys.executable, "-Bc", "import backend; backend.main()"], cwd=source, check=True)
     assert tree(folder) == before
+
+
+def test_a_terminated_drill_cleans_up(world: World, tmp_path: Path) -> None:
+    need("npm")
+    temporary = tmp_path / "temporary"
+    temporary.mkdir()
+    world.write({"project/package.json": "{}"})
+    command = [sys.executable, "-m", "installdrill", str(world.project)]
+    environment = {**os.environ, "TMPDIR": str(temporary)}
+    with subprocess.Popen(command, env=environment, stdout=subprocess.DEVNULL) as drill:
+        while drill.poll() is None and not list(temporary.glob("installdrill-*/case-*")):
+            time.sleep(0.05)
+        drill.terminate()
+    assert drill.returncode == 143
+    assert list(temporary.iterdir()) == []
 
 
 def test_temporary_files_are_removed(world: World, tmp_path: Path) -> None:
