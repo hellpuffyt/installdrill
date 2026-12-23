@@ -100,3 +100,6 @@ def test_usage_errors(
     assert cli.main([str(tmp_path / "absent")]) == 2
     assert cli.main([str(tmp_path)]) == 2
     assert "no package manager was recognised" in capsys.readouterr().err
+    (tmp_path / "package.json").write_text("[]")
+    assert cli.main([str(tmp_path)]) == 2
+    assert "unexpected AttributeError" in capsys.readouterr().err

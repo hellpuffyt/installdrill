@@ -58,6 +58,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     except KeyboardInterrupt:
         return 130
+    except Exception as error:  # a crash would end with 1, which means "something got through"
+        print(f"installdrill: unexpected {type(error).__name__}: {error}", file=sys.stderr)
+        return 2
     print(json.dumps(report, indent=2) if args.json else as_text(report))
     return int(report["exit_code"])
 
