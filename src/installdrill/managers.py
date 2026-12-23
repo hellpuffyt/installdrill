@@ -206,16 +206,22 @@ class Node(Manager):
 
     def environment(self, case: Case, own: bool) -> dict[str, str]:
         home = case.root / "home"
-        return super().environment(case, own) | {
-            "npm_config_userconfig": str(home / ".npmrc"),
-            "npm_config_globalconfig": str(home / "global-npmrc"),
-            "npm_config_cache": str(home / ".npm"),
-            "npm_config_prefix": str(home / "prefix"),
-            "npm_config_update_notifier": "false",
-            # Without this a refused download is tried again after 10 and 60 seconds.
-            "npm_config_fetch_retries": "0",
-            "pnpm_config_fetch_retries": "0",
-        }
+        return (
+            super().environment(case, own)
+            | {
+                "npm_config_userconfig": str(home / ".npmrc"),
+                "npm_config_globalconfig": str(home / "global-npmrc"),
+                "npm_config_cache": str(home / ".npm"),
+                "npm_config_prefix": str(home / "prefix"),
+                "npm_config_update_notifier": "false",
+            }
+            | {
+                # The usual pauses before a second and third try are 10 and 60 seconds.
+                f"{prefix}_config_fetch_retry_{limit}timeout": "200"
+                for prefix in ("npm", "pnpm")
+                for limit in ("min", "max")
+            }
+        )
 
     def project_files(self, dependency: str | None, own: bool, version: str = "") -> dict[str, str]:
         manifest = {"name": "installdrill-project", "version": "1.0.0", "private": True}

@@ -263,7 +263,7 @@ def _words(age: timedelta) -> str:
 
 def telling_line(output: str, temporary: Path, home: Path) -> str:
     """The first line that looks like an error, without the developer's paths."""
-    lines = [line.strip() for line in output.splitlines() if line.strip() and "warning" not in line.lower()]
+    lines = [line.strip() for line in output.splitlines() if line.strip() and "warn" not in line.lower()]
     errors = [
         x for x in lines if "error" in x.lower() or "ERR" in x or "\u00d7" in x
     ]  # uv marks errors with a multiplication sign

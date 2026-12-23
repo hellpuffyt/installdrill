@@ -76,7 +76,10 @@ absent, pnpm is reported as not tested. Testing another version would answer a d
   the package was already in `node_modules`. This was first reported as "got through". A failed command
   now counts as held, and the report says that files were left.
 - **Retries.** npm and pnpm repeat a failed download after 10 and 60 seconds, which ran into the
-  drill's time limit. Retries are switched off for the drill.
+  drill's time limit. The pauses are shortened to 0.2 seconds for the drill.
+- **One unexplained result.** On a heavily loaded machine, one npm drill gave two inconclusive verdicts. The output
+  was not kept, and 42 further runs did not show it again. A refused connection is possible, because the
+  local server queued only five. The queue is longer now, but the cause is not confirmed.
 - **uvx** reads user settings but not project settings, as documented.
 - **pnpm 10.33.0** did not apply `minimumReleaseAge` from `pnpm-workspace.yaml` to `pnpm dlx`.
 

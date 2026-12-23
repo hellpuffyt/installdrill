@@ -17,6 +17,7 @@ PYPI_JSON = "application/vnd.pypi.simple.v1+json"
 
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
+    request_queue_size = 128  # the default of 5 can refuse connections on a busy machine
 
     def __init__(self, handler: type[BaseHTTPRequestHandler]) -> None:
         super().__init__(("127.0.0.1", 0), handler)

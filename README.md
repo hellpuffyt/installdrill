@@ -19,7 +19,7 @@ pnpm 11.17.0
   runner      GOT THROUGH     version 1.0.6, published 1.5 days ago, ran
   script      held            installed, but its code did not run
   tampered    held            nothing was installed; exit code 1: [ERR_PNPM_TARBALL_INTEGRITY] Got
-                              unexpected checksum for "http://127.0.0.1:50181/npm/installdrill-
+                              unexpected checksum for "http://127.0.0.1:49592/npm/installdrill-
                               control/-/installdrill
   lookalike   not applicable  no scope has its own registry; name one with --scope
 
