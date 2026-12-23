@@ -1,0 +1,7 @@
+[project]
+name = "example"
+version = "1.0.0"
+
+[tool.uv]
+exclude-newer = "7 days"
+no-build = true
