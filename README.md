@@ -211,6 +211,7 @@ without Corepack, and every package manager that the report lists as not tested.
 - **pip:** requirements files with hashes, constraints files and `find-links` are not covered.
 - **Scripts:** `postinstall` and Python build steps are tried. `binding.gyp`, git dependencies and
   `.pth` files are not.
+- **Busy machines:** a command that takes more than 60 seconds is stopped, and the check is inconclusive.
 - **Version managers:** Corepack works if it already has the version that `package.json` names. Other
   tools that place a small launcher on the `PATH` may not start with a temporary home directory. The
   package manager is then reported as not tested.
