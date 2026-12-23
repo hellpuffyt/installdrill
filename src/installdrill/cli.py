@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import shutil
 import signal
 import sys
 import tempfile
@@ -64,7 +65,11 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as error:  # a crash would end with 1, which means "something got through"
         print(f"installdrill: unexpected {type(error).__name__}: {error}", file=sys.stderr)
         return 2
-    print(json.dumps(report, indent=2) if args.json else as_text(report))
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        width = min(100, shutil.get_terminal_size((100, 24)).columns)
+        print(as_text(report, width, color=sys.stdout.isatty() and not os.environ.get("NO_COLOR")))
     return int(report["exit_code"])
 
 
@@ -132,7 +137,10 @@ def _entry(manager: Manager, judge: Judge, results: list[Result]) -> dict[str, A
     }
 
 
-def as_text(report: dict[str, Any]) -> str:
+COLORS = {GOT_THROUGH: "31;1", HELD: "32", INCONCLUSIVE: "33"}
+
+
+def as_text(report: dict[str, Any], width: int = 100, color: bool = False) -> str:
     lines: list[str] = []
     for entry in report["managers"]:
         name, cooldown = entry["manager"], entry["cooldown"]
@@ -145,25 +153,29 @@ def as_text(report: dict[str, Any]) -> str:
             age = f"cooldown of {cooldown['days']:.3g} days: {cooldown['setting']}"
             if not cooldown["own_setting"]:
                 age += f", which is not a setting of {name}"
-        lines.append(f"  {age}")
-        lines += _list("copied", entry["settings_copied"]) + _list("left out", entry["settings_left_out"])
+        lines += textwrap.wrap(f"  {age}", width, subsequent_indent="    ", break_on_hyphens=False)
+        lines += _list("copied", entry["settings_copied"], width)
+        lines += _list("left out", entry["settings_left_out"], width)
         for check in entry["checks"]:
             mark = check["verdict"].upper() if check["verdict"] == GOT_THROUGH else check["verdict"]
             text = f"  {check['check']:<11} {mark:<15} {check['detail']}"
-            lines += textwrap.wrap(text, 100, subsequent_indent=" " * 30, drop_whitespace=True)
+            first, *rest = textwrap.wrap(text, width, subsequent_indent=" " * 30)
+            if color and check["verdict"] in COLORS:
+                first = first.replace(mark, f"\x1b[{COLORS[check['verdict']]}m{mark}\x1b[0m", 1)
+            lines += [first, *rest]
             if check["outside"]:
                 lines.append(" " * 30 + "OUTSIDE HOSTS ASKED FOR: " + ", ".join(check["outside"]))
         lines.append("")
     for entry in report["not_tested"]:
-        lines += textwrap.wrap(f"{entry['manager']}: NOT TESTED ({entry['reason']})", 100)
+        lines += textwrap.wrap(f"{entry['manager']}: NOT TESTED ({entry['reason']})", width)
     verdicts = [check["verdict"] for e in report["managers"] for check in e["checks"]]
     counts = [f"{verdicts.count(kind)} {kind}" for kind in dict.fromkeys(verdicts)]
     lines.append(", ".join(counts) or "nothing was tested")
     return "\n".join(lines)
 
 
-def _list(title: str, items: list[str]) -> list[str]:
+def _list(title: str, items: list[str], width: int) -> list[str]:
     if not items:
         return []
     text = f"  {title}: " + ", ".join(items)
-    return textwrap.wrap(text, 100, subsequent_indent="    ", break_on_hyphens=False)
+    return textwrap.wrap(text, width, subsequent_indent="    ", break_on_hyphens=False)

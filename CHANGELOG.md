@@ -13,4 +13,4 @@ follow [Semantic Versioning](https://semver.org/).
   install script, changed bytes, and a private name that also exists on the public registry.
 - A sandbox that keeps every install on loopback, and a tripwire that names the outside hosts a
   package manager asks for.
-- Text and JSON reports, and exit codes for CI.
+- Text and JSON reports, and exit codes for CI. In a terminal the verdicts are colored; `NO_COLOR` turns that off.

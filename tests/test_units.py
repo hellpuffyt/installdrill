@@ -6,6 +6,7 @@ import pytest
 from conftest import World
 
 from installdrill import cli, settings
+from installdrill.drill import telling_line
 from installdrill.managers import detect
 from installdrill.settings import Settings
 
@@ -80,6 +81,33 @@ def test_detection(tmp_path: Path) -> None:
     (tmp_path / "pnpm-workspace.yaml").touch()
     (tmp_path / "uv.lock").touch()
     assert detect(tmp_path)[0] == ["pnpm", "uv"]
+
+
+def test_text_fits_the_terminal_and_colors_only_the_verdict() -> None:
+    check = {"check": "fresh", "verdict": "got through", "detail": "version 1.0.6 " * 6, "outside": []}
+    entry = {
+        "manager": "npm",
+        "version": "1",
+        "cooldown": None,
+        "settings_copied": [],
+        "settings_left_out": [],
+    }
+    report = {"managers": [{**entry, "checks": [check]}], "not_tested": []}
+    plain = cli.as_text(report, 60)
+    assert max(map(len, plain.splitlines())) <= 60
+    assert "\x1b" not in plain
+    colored = cli.as_text(report, 60, color=True)
+    assert colored.count("\x1b[31;1mGOT THROUGH\x1b[0m") == 1
+    assert colored.replace("\x1b[31;1m", "").replace("\x1b[0m", "") == plain
+
+
+def test_the_quoted_error_has_no_path_and_no_local_address() -> None:
+    output = 'warn: x\nerror: bad sum for "http://127.0.0.1:5/a.tgz". Wanted 1\n'
+    assert telling_line(output, Path("/t"), Path("/h")) == "error: bad sum for a test package"
+    assert (
+        telling_line("ERR /t/case /h/.npmrc", Path("/t"), Path("/h"))
+        == "ERR <temporary directory>/case ~/.npmrc"
+    )
 
 
 def test_unsupported_and_absent_managers_are_not_a_pass(world: World) -> None:

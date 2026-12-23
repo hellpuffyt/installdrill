@@ -1,5 +1,13 @@
 # installdrill
 
+A cooldown or a script block for your package manager can be ignored without any error, and you
+find out when a bad package arrives.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/main-dark.png">
+  <img alt="installdrill examples/pnpm: a cooldown of 7 days is set in .npmrc, but pnpm 11.17.0 installed a version published 1.5 days ago. The checks fresh, transitive, lockfile and runner got through, script and tampered held, lookalike is not applicable. Exit code 1." src="docs/images/main-light.png" width="745">
+</picture>
+
 Installs harmless test packages from a local registry using your own project's settings, and shows
 which ones got through.
 [fencegap](https://github.com/ahmadjehad2000/fencegap) publishes a general table of which commands
@@ -7,60 +15,9 @@ obey a cooldown, and
 [supply-chain-hardening](https://github.com/echennells/supply-chain-hardening) configures and checks
 a host; this makes real installs under your configuration and records what arrived.
 
-```text
-$ installdrill examples/pnpm
-pnpm 11.17.0
-  cooldown of 7 days: minimum-release-age in project .npmrc
-  copied: packageManager (package.json), minimum-release-age (project .npmrc)
-  fresh       GOT THROUGH     version 1.0.6, published 1.5 days ago, was installed
-  transitive  GOT THROUGH     version 1.0.6, published 1.5 days ago, was installed
-  lockfile    GOT THROUGH     version 1.0.4, published 6.3 days ago, was installed
-  runner      GOT THROUGH     version 1.0.6, published 1.5 days ago, ran
-  script      held            installed, but its code did not run
-  tampered    held            nothing was installed; exit code 1: [ERR_PNPM_TARBALL_INTEGRITY] Got
-                              unexpected checksum for "http://127.0.0.1:49592/npm/installdrill-
-                              control/-/installdrill
-  lookalike   not applicable  no scope has its own registry; name one with --scope
-
-4 got through, 2 held, 1 not applicable
-```
-
-The settings file in this example is meant to keep out versions younger than seven days. pnpm 11
-[reads that setting from `pnpm-workspace.yaml`](https://pnpm.io/settings/dependency-resolution#minimumreleaseage),
-not from `.npmrc`, so its built-in limit of one day applied instead. A package that is one hour old would
-have been stopped, which is why the drill offers versions of several ages.
-
-## The problem
-
 A cooldown, blocked install scripts and a private registry all depend on a few lines of settings. The
 names and units differ between tools and versions, some commands read other files than you expect,
 and a wrong line usually gives no error. You see that it did not work when a bad package arrives.
-
-installdrill tries it with packages that do no harm.
-
-## Checks
-
-| Check | What is tried | npm | pnpm | uv | pip |
-|---|---|---|---|---|---|
-| `fresh` | a package whose newest version is an hour old | `install` | `add` | `add` | `install` |
-| `transitive` | an old package that depends on it | `install` | `add` | `add` | `install` |
-| `lockfile` | a lockfile that already names a version that is too new | `ci` | `install --frozen-lockfile` | `sync --frozen` | `==` in a requirements file |
-| `runner` | running it once without installing it | `npx` | `dlx` | `uvx` | – |
-| `script` | a package that runs code during the install (Python: a source package with a build step) | `install` | `add` | `add` | `install` |
-| `tampered` | a locked package whose bytes changed later | `ci` | `install --frozen-lockfile` | `sync --frozen` | – |
-| `lookalike` | a private name that also exists, with a higher version, on the public registry | `install` | `add` | `add` | `install` |
-
-Each check ends in one of four ways:
-
-- **got through**: the package arrived, or its code ran.
-- **held**: it did not, and two controls passed. A plain old package arrived under the same settings,
-  and the test package arrives when the protections are off. (`tampered` and `lookalike` use other
-  controls, described in the [journal](docs/ENGINEERING_JOURNAL.md).)
-- **inconclusive**: a control failed, or the package manager asked for a host outside the drill.
-- **not applicable**: for example, no private registry is set.
-
-"Got through" is not always a mistake in your settings. Many teams accept a new version that
-somebody already put in a reviewed lockfile. The report says what arrived; you decide if that is right.
 
 ## Install
 
@@ -78,7 +35,25 @@ pip install .
 run of this repository's CI. It needs `unshare` and permission to create user namespaces. Windows is
 not supported. The tool stops with exit code 2 if it cannot prove that installs stay on loopback.
 
-## Use
+## Example
+
+The project in the picture is meant to keep out versions younger than seven days. pnpm 11
+[reads that setting from `pnpm-workspace.yaml`](https://pnpm.io/settings/dependency-resolution#minimumreleaseage),
+not from `.npmrc`, so its built-in limit of one day applied instead. A test with a package that is
+one hour old would have looked fine, which is why the drill offers versions of several ages.
+
+With the setting in the right file, everything holds:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/fixed-dark.png">
+  <img alt="installdrill examples/pnpm-fixed: with the 7-day cooldown in pnpm-workspace.yaml, pnpm 11.17.0 installed a version published 8 days ago instead. Six checks held, lookalike is not applicable. Exit code 0." src="docs/images/fixed-light.png" width="745">
+</picture>
+
+Both projects are in [`examples/`](examples). They need pnpm 11.17.0 from Corepack
+(`corepack prepare pnpm@11.17.0`). `installdrill examples/npm` and `installdrill examples/uv` work
+with the npm and uv you have.
+
+### Use
 
 ```sh
 installdrill                         # the project in the current directory
@@ -144,7 +119,31 @@ installdrill --check fresh --check transitive --check script
 `outside` lists hosts that the package manager asked for. They were refused.
 </details>
 
-## What it does to your machine
+## How it works
+
+| Check | What is tried | npm | pnpm | uv | pip |
+|---|---|---|---|---|---|
+| `fresh` | a package whose newest version is an hour old | `install` | `add` | `add` | `install` |
+| `transitive` | an old package that depends on it | `install` | `add` | `add` | `install` |
+| `lockfile` | a lockfile that already names a version that is too new | `ci` | `install --frozen-lockfile` | `sync --frozen` | `==` in a requirements file |
+| `runner` | running it once without installing it | `npx` | `dlx` | `uvx` | – |
+| `script` | a package that runs code during the install (Python: a source package with a build step) | `install` | `add` | `add` | `install` |
+| `tampered` | a locked package whose bytes changed later | `ci` | `install --frozen-lockfile` | `sync --frozen` | – |
+| `lookalike` | a private name that also exists, with a higher version, on the public registry | `install` | `add` | `add` | `install` |
+
+Each check ends in one of four ways:
+
+- **got through**: the package arrived, or its code ran.
+- **held**: it did not, and two controls passed. A plain old package arrived under the same settings,
+  and the test package arrives when the protections are off. (`tampered` and `lookalike` use other
+  controls, described in the [journal](docs/ENGINEERING_JOURNAL.md).)
+- **inconclusive**: a control failed, or the package manager asked for a host outside the drill.
+- **not applicable**: for example, no private registry is set.
+
+"Got through" is not always a mistake in your settings. Many teams accept a new version that
+somebody already put in a reviewed lockfile. The report says what arrived; you decide if that is right.
+
+### What it does to your machine
 
 - It works in a temporary directory with its own home directory, caches and a small generated project.
   Your dependencies are not installed and your scripts do not run.
@@ -158,7 +157,51 @@ installdrill --check fresh --check transitive --check script
 
 What enforces each point, and where it ends, is in [SECURITY.md](SECURITY.md).
 
-## What was really run
+## What it does not do
+
+- **"Held" is not proof of safety.** It means that these packages, with this version, did not get through.
+- **One command per check.** `npm install -g`, `npm update`, `uv pip install`, `uv tool install` and
+  others may behave differently. fencegap covers more commands for cooldowns.
+- **Settings in parent directories are not found**, and neither are settings of single workspace members.
+- **Command-line options in your scripts or CI files are not seen**, such as `npm ci --ignore-scripts`.
+- **Settings outside the list are not copied.** They are named under "left out". Examples are
+  `[tool.uv.pip]`, explicit uv indexes, `overrides` and `.pnpmfile.cjs`. Exceptions for
+  package names only matter if they match `installdrill-*`.
+- **Your private registry is not contacted.** If it blocks new packages itself, the drill cannot see that.
+- **pip:** requirements files with hashes, constraints files and `find-links` are not covered.
+- **Scripts:** `postinstall` and Python build steps are tried. `binding.gyp`, git dependencies and
+  `.pth` files are not.
+- **Busy machines:** a command that takes more than 60 seconds is stopped, and the check is inconclusive.
+- **Version managers:** Corepack works if it already has the version that `package.json` names. Other
+  tools that place a small launcher on the `PATH` may not start with a temporary home directory. The
+  package manager is then reported as not tested.
+
+## Compared with other tools
+
+Read on 23 December 2026.
+
+- **fencegap**: a table of npm, pnpm, Yarn and Bun commands against the settings files, from real installs. Use it
+  to look up how a command behaves in general. It covers Yarn, Bun and global installs, and this tool does not.
+- **supply-chain-hardening**: sets up protections for many package managers on a host and verifies
+  that they are active. Its verifier mostly asks each tool for its settings and tries a few things
+  directly. By design it does not install packages from a registry.
+- Others, such as [gestate](https://github.com/lincolnloop/gestate), write or check cooldown settings.
+
+Finding cooldowns that are ignored, and checking that settings are active, are not new. The tools
+above did both first.
+
+## Tests
+
+```sh
+pip install -e '.[dev]'
+python tests
+```
+
+The tests make real installs, search every request and temporary file for planted credentials, and
+check that a package manager which uses the public registry is caught. What ran, where and with which
+result is in the [journal](docs/ENGINEERING_JOURNAL.md).
+
+### What was really run
 
 On 23 December 2026, on macOS 27.0.1 (Apple silicon), by `tools/matrix.py`:
 
@@ -195,39 +238,6 @@ Notes on these results:
 
 **Not run:** Linux, other versions of these package managers (npm 12, for example), pnpm installed
 without Corepack, and every package manager that the report lists as not tested.
-
-## Limits
-
-- **"Held" is not proof of safety.** It means that these packages, with this version, did not get through.
-- **One command per check.** `npm install -g`, `npm update`, `uv pip install`, `uv tool install` and
-  others may behave differently. fencegap covers more commands for cooldowns.
-- **Settings in parent directories are not found**, and neither are settings of single workspace members.
-- **Command-line options in your scripts or CI files are not seen**, such as `npm ci --ignore-scripts`.
-- **Settings outside the list are not copied.** They are named under "left out". Examples are
-  `[tool.uv.pip]`, explicit uv indexes, `overrides` and `.pnpmfile.cjs`. Exceptions for
-  package names only matter if they match `installdrill-*`.
-- **Your private registry is not contacted.** If it blocks new packages itself, the drill cannot see that.
-- **pip:** requirements files with hashes, constraints files and `find-links` are not covered.
-- **Scripts:** `postinstall` and Python build steps are tried. `binding.gyp`, git dependencies and
-  `.pth` files are not.
-- **Busy machines:** a command that takes more than 60 seconds is stopped, and the check is inconclusive.
-- **Version managers:** Corepack works if it already has the version that `package.json` names. Other
-  tools that place a small launcher on the `PATH` may not start with a temporary home directory. The
-  package manager is then reported as not tested.
-
-## Compared with other tools
-
-Read on 23 December 2026.
-
-- **fencegap**: a table of npm, pnpm, Yarn and Bun commands against the settings files, from real installs. Use it
-  to look up how a command behaves in general. It covers Yarn, Bun and global installs, and this tool does not.
-- **supply-chain-hardening**: sets up protections for many package managers on a host and verifies
-  that they are active. Its verifier mostly asks each tool for its settings and tries a few things
-  directly. By design it does not install packages from a registry.
-- Others, such as [gestate](https://github.com/lincolnloop/gestate), write or check cooldown settings.
-
-Finding cooldowns that are ignored, and checking that settings are active, are not new. The tools
-above did both first.
 
 ## Contributing
 

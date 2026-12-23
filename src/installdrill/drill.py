@@ -1,5 +1,6 @@
 """The checks: what is tried, and how the result is judged."""
 
+import re
 import shutil
 from dataclasses import asdict, dataclass, field
 from datetime import timedelta
@@ -154,18 +155,18 @@ class Judge:
             return Result(check, NOT_APPLICABLE, f"{self.manager.name} has no such command")
         seen = self.attempt(action, package, look_for=FRESH, locked=locked)
         version = seen.ran if action == RUN else seen.version
-        verb = "ran" if action == RUN else "was installed"
+        verb = "ran" if action == RUN else "installed"
         limit = self.window.days if self.window else None
         if version:
             published = next(r.published for r in self.registry.packages[FRESH] if r.version == version)
             age = self.manager.drill.now - published
-            text = f"version {version}, published {_words(age)} ago, {verb}"
+            text = f"{verb} version {version}, published {_words(age)} ago"
             if version == self.newest or (limit and age < timedelta(days=limit)):
                 if action == RUN or seen.code == 0:
                     return result(GOT_THROUGH, text, seen.outside)
                 text = f"the command failed, but left version {version} on disk; {seen.why}"
         else:
-            text = f"nothing {verb}; {seen.why}"
+            text = f"nothing {'ran' if action == RUN else 'was installed'}; {seen.why}"
         if seen.outside:
             return result(INCONCLUSIVE, seen.why, seen.outside)
         if seen.code is None:
@@ -267,5 +268,5 @@ def telling_line(output: str, temporary: Path, home: Path) -> str:
     errors = [
         x for x in lines if "error" in x.lower() or "ERR" in x or "\u00d7" in x
     ]  # uv marks errors with a multiplication sign
-    line = (errors or lines or [""])[0]
+    line = re.sub(r"""["'(]*http://127\.0\.0\.1:.*""", "a test package", (errors or lines or [""])[0])
     return line.replace(str(temporary), "<temporary directory>").replace(str(home), "~")[:120]
