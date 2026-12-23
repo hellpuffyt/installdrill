@@ -5,6 +5,7 @@ import os
 import shutil
 import sys
 import tempfile
+import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -133,16 +134,29 @@ class Manager:
     def run(self, command: list[str], case: Case, own: bool) -> Finished:
         return self.drill.wall.run(command, case.project, self.environment(case, own))
 
-    def ask(self, command: list[str], case: Case) -> str:
-        """Asks a package manager about its real settings. The answer stays in this process."""
-        real = self.drill.environ
+    def trusted(self, *names: str) -> str | None:
+        """A program from the PATH that is not a file of the project, for `ask`."""
+        folders = [
+            folder
+            for folder in self.drill.environ.get("PATH", "").split(os.pathsep)
+            if folder and not Path(folder).resolve().is_relative_to(self.drill.project)
+        ]
+        found = (shutil.which(name, path=os.pathsep.join(folders)) for name in names)
+        return next((program for program in found if program), None)
+
+    def ask(self, command: list[str], case: Case, **extra: str) -> str | None:
+        """Asks a package manager about its real settings. The answer stays in this process.
+
+        It can read the real home directory, so it must be a `trusted` program.
+        """
+        real = self.drill.environ | extra
         env = {k: v for k, v in real.items() if k.upper().startswith(("PIP_", "NPM_CONFIG_"))}
         env |= {"PATH": real.get("PATH", ""), "HOME": str(self.drill.home), "TMPDIR": str(case.root / "tmp")}
         env |= {k: real[k] for k in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "VIRTUAL_ENV") if k in real}
         env |= {"npm_config_cache": str(case.root / "tmp"), "npm_config_update_notifier": "false"}
         env |= {"PYTHONDONTWRITEBYTECODE": "1"}
         done = self.drill.wall.run(command, case.project, env, reading=True)
-        return done.output if done.code == 0 else ""
+        return done.output if done.code == 0 else None
 
     def start(self) -> Finished:
         """Asks for the version inside the wall, where an absent version cannot be downloaded."""
@@ -162,10 +176,10 @@ class Node(Manager):
 
     def load(self) -> None:
         drill, registry, found = self.drill, self.drill.registry.url, self.found
-        self.env = settings.npm_environment(drill.environ, found)
+        self.env = settings.npm_environment(drill.environ, registry, found)
         project = drill.project
-        npm = shutil.which("npm", path=drill.environ.get("PATH"))
-        answer = self.ask([npm, "config", "get", "globalconfig"], self.new_case()) if npm else ""
+        npm = self.trusted("npm")
+        answer = (npm and self.ask([npm, "config", "get", "globalconfig"], self.new_case())) or ""
         global_file = Path(answer.strip().splitlines()[-1]) if answer.strip() else Path("/nonexistent")
         given = {k.lower(): v for k, v in drill.environ.items()}.get("npm_config_userconfig")
         config = drill.environ.get("XDG_CONFIG_HOME")
@@ -173,7 +187,11 @@ class Node(Manager):
         pnpm = (Path(config) if config else drill.home / usual) / "pnpm"
 
         def yaml(path: Path, place: str) -> str:
-            return settings.pnpm_yaml(drill.text(path), place, registry, found)
+            before = found.npm_registry
+            text = settings.pnpm_yaml(drill.text(path), place, registry, found)
+            if self.name == "npm":  # it does not read this file
+                found.npm_registry = before
+            return text
 
         def npmrc(path: Path, place: str) -> str:
             return settings.npmrc(drill.text(path), place, registry, found)
@@ -195,6 +213,13 @@ class Node(Manager):
         for name in (".pnpmfile.cjs", ".pnpmfile.mjs"):
             if (project / name).exists():
                 found.drop("project", name.lstrip("."))
+        if self.name == "npm":
+            found.doubts = [note for note in found.doubts if "pnpm" not in note]
+        # The same address in every file, so that it does not matter which one is read.
+        default = found.npm_registry or f"{registry}/npm/"
+        for name in self.files:
+            if not name.endswith("yaml"):
+                self.files[name] += f"registry={default}\n"
         plain = f"registry={registry}/npm/\n"
         self.open_files = {
             "project/.npmrc": plain + "dangerously-allow-all-scripts=true\n",
@@ -281,6 +306,19 @@ class Uv(Manager):
         self.env = settings.uv_environment(drill.environ, found)
         project = drill.project
         config = Path(drill.environ.get("XDG_CONFIG_HOME") or drill.home / ".config")
+        stand_in = f'[[index]]\nurl = "{registry}/pypi/"\ndefault = true\n'
+        self.open_files = {"home/system/uv/uv.toml": stand_in}
+        only = drill.environ.get("UV_CONFIG_FILE")
+        if only or drill.environ.get("UV_NO_CONFIG", "").lower() in ("1", "true", "t", "yes", "y", "on"):
+            # uv then ignores every other settings file, and so does the drill.
+            self.files = dict(self.open_files)
+            found.used.append(f"{'UV_CONFIG_FILE' if only else 'UV_NO_CONFIG'} (environment)")
+            if only:
+                table = settings.uv_file(Path(only).read_text(), False)
+                text = settings.uv_table(table, "UV_CONFIG_FILE", registry, found)
+                self.files["home/.config/uv/uv.toml"] = text.replace("[[INDEX]]", "[[index]]")
+            found.public_index = found.public_index or not found.default_index
+            return
         # uv uses uv.toml and ignores [tool.uv] if both exist.
         if (project / "uv.toml").exists():
             table = settings.uv_file(drill.text(project / "uv.toml"), False)
@@ -302,10 +340,8 @@ class Uv(Manager):
         if not found.default_index:
             found.public_index = True
         # The last default index stands in for pypi.org, which uv would use by itself.
-        stand_in = f'[[index]]\nurl = "{registry}/pypi/"\ndefault = true\n'
         self.files["home/.config/uv/uv.toml"] = user_text.replace("[[INDEX]]", "[[index]]")
         self.files["home/system/uv/uv.toml"] = system_text.replace("[[INDEX]]", "[[index]]") + stand_in
-        self.open_files = {"home/system/uv/uv.toml": stand_in}
 
     def environment(self, case: Case, own: bool) -> dict[str, str]:
         fixed = {"UV_PYTHON_DOWNLOADS": "never", "UV_PYTHON": sys.executable, "UV_NO_PROGRESS": "1"}
@@ -340,7 +376,16 @@ class Pip(Manager):
     options: list[str]
 
     def load(self) -> None:
-        listed = self.ask([self.executable, "config", "list"], self.new_case())
+        # The project's own pip is not asked, because it could be any program. A settings file in its
+        # environment has priority over the user's, just like PIP_CONFIG_FILE.
+        pip, extra = self.trusted("pip3", "pip"), {}
+        own = Path(self.executable).parent.parent / "pip.conf"
+        if own.exists() and "PIP_CONFIG_FILE" not in self.drill.environ:
+            extra = {"PIP_CONFIG_FILE": str(own)}
+        listed = self.ask([pip, "config", "list"], self.new_case(), **extra) if pip else None
+        if listed is None:
+            listed = ""
+            self.found.drop("could not be read", "pip-configuration")
         requirements = self.drill.text(self.drill.project / "requirements.txt")
         self.env, self.options = settings.pip_settings(
             listed, requirements, self.drill.registry.url, self.found
@@ -369,9 +414,10 @@ SUPPORTED: dict[str, Callable[..., Manager]] = {"npm": Npm, "pnpm": Pnpm, "uv": 
 
 def find_executable(name: str, project: Path, environ: dict[str, str]) -> str | None:
     if name == "pip":
-        own = project / ".venv/bin/pip"
-        if own.exists():
-            return str(own)
+        for folder in (".venv", "venv"):
+            own = project / folder / "bin/pip"
+            if own.exists():
+                return str(own)
         return shutil.which("pip3", path=environ.get("PATH")) or shutil.which("pip", path=environ.get("PATH"))
     return shutil.which(name, path=environ.get("PATH"))
 
@@ -411,4 +457,13 @@ def detect(project: Path) -> tuple[list[str], list[str]]:
         "uv": has("uv.lock", "uv.toml") or bool(pyproject),
         "pip": has("requirements.txt"),
     }
-    return [n for n, sign in signs.items() if sign], [n for n, sign in others.items() if sign]
+    found = [n for n, sign in signs.items() if sign], [n for n, sign in others.items() if sign]
+    if not {"uv", "pip", "poetry", "pdm", "pipenv"} & {*found[0], *found[1]}:
+        tables = tomllib.loads((project / "pyproject.toml").read_text()) if has("pyproject.toml") else {}
+        if (
+            {"project", "build-system"} & tables.keys()
+            or has("setup.py")
+            or any(project.glob("requirements*.txt"))
+        ):
+            found[1].append("python")
+    return found

@@ -3,10 +3,12 @@
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import time
 from pathlib import Path
+from shlex import quote
 
 import pytest
 from conftest import COREPACK, SECRET, World, need, tree
@@ -86,7 +88,7 @@ def test_the_credential_test_can_fail(plant: World) -> None:
         def load(self) -> None:
             super().load()
             port = self.drill.registry.server_port
-            self.files["home/.npmrc"] += f"//127.0.0.1:{port}/npm/:_authToken={SECRET}\n"
+            self.files["home/.npmrc"] += f"//127.0.0.1:{port}/:_authToken={SECRET}\n"
 
     plant.monkeypatch.setitem(cli.SUPPORTED, "npm", Careless)
     plant.drill("npm", checks=("script",))
@@ -155,7 +157,11 @@ def test_a_real_manager_that_uses_the_public_registry_is_caught(
     world: World, name: str, arguments: str, host: str
 ) -> None:
     real = need(name)
-    wrapper(world, name, f'case "$1" in --version|config) exec {real} "$@";; esac\nexec {real} {arguments}')
+    wrapper(
+        world,
+        name,
+        f'case "$1" in --version|config) exec {quote(real)} "$@";; esac\nexec {quote(real)} {arguments}',
+    )
     report = world.drill(name.removesuffix("3"), checks=("fresh",))
     check = report["managers"][0]["checks"][0]
     assert check["outside"] == [host]
@@ -166,7 +172,9 @@ def test_a_real_manager_that_uses_the_public_registry_is_caught(
 
 def test_a_manager_that_ignores_the_proxy_is_blocked_and_never_a_pass(world: World) -> None:
     code = "import socket; socket.create_connection(('192.0.2.1', 443), 2)"
-    wrapper(world, "npm", f'[ "$1" = --version ] && echo 1.2.3 && exit\nexec {sys.executable} -c "{code}"')
+    wrapper(
+        world, "npm", f'[ "$1" = --version ] && echo 1.2.3 && exit\nexec {quote(sys.executable)} -c "{code}"'
+    )
     report = world.drill("npm", checks=("fresh", "script", "tampered"))
     assert {c["verdict"] for c in report["managers"][0]["checks"]} == {"inconclusive"}
     assert report["exit_code"] == 2
@@ -197,7 +205,8 @@ def test_test_packages_only_write_their_marker(world: World) -> None:
     assert tree(folder) == before
 
 
-def test_a_terminated_drill_cleans_up(world: World, tmp_path: Path) -> None:
+@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGHUP])
+def test_a_terminated_drill_cleans_up(world: World, tmp_path: Path, number: int) -> None:
     need("npm")
     temporary = tmp_path / "temporary"
     temporary.mkdir()
@@ -207,8 +216,8 @@ def test_a_terminated_drill_cleans_up(world: World, tmp_path: Path) -> None:
     with subprocess.Popen(command, env=environment, stdout=subprocess.DEVNULL) as drill:
         while drill.poll() is None and not list(temporary.glob("installdrill-*/case-*")):
             time.sleep(0.05)
-        drill.terminate()
-    assert drill.returncode == 143
+        drill.send_signal(number)
+    assert drill.returncode == 128 + number
     assert list(temporary.iterdir()) == []
 
 

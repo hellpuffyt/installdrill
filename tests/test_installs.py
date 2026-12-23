@@ -1,8 +1,13 @@
 """Real installs with the package managers on this machine."""
 
 import json
+from pathlib import Path
+from shlex import quote
 
+import pytest
 from conftest import World, need, need_pnpm
+
+from installdrill.managers import Manager
 
 THROUGH, HELD, NONE = "got through", "held", "not applicable"
 ALL = ("fresh", "transitive", "lockfile", "runner", "script", "tampered", "lookalike")
@@ -130,3 +135,100 @@ def test_a_setting_that_breaks_every_install_is_not_a_pass(world: World) -> None
     world.write({"project/uv.toml": 'required-version = "==0.0.1"\n'})
     checks = ("fresh", "lockfile", "script", "tampered")
     assert world.verdicts("uv", checks=checks) == dict.fromkeys(checks, "inconclusive")
+
+
+UV_WEEK = 'exclude-newer = "7 days"\nno-build = true\n'
+
+
+def test_npm_ignores_settings_below_a_section(world: World) -> None:
+    need("npm")
+    npmrc = "[install]\nmin-release-age=7\nignore-scripts=true\n"
+    world.write({"project/package.json": "{}", "project/.npmrc": npmrc})
+    assert world.verdicts("npm", checks=("fresh", "script")) == {"fresh": THROUGH, "script": THROUGH}
+
+
+def test_npm_allows_a_comment_after_a_value(world: World) -> None:
+    need("npm")
+    world.write({"project/package.json": "{}", "project/.npmrc": "min-release-age=7 # days\n"})
+    assert world.verdicts("npm", checks=("fresh",)) == {"fresh": HELD}
+
+
+def test_a_scope_uses_the_private_default_registry(world: World) -> None:
+    need("npm")
+    world.write({"project/package.json": "{}", "project/.npmrc": "registry=https://npm.acme.example/\n"})
+    assert world.verdicts("npm", checks=("lookalike",), scopes=("@acme",)) == {"lookalike": HELD}
+
+
+def test_a_left_out_setting_that_may_weaken_a_check_is_not_a_pass(world: World) -> None:
+    """The project turns off, through a variable, what the user turned on. npm then runs scripts."""
+    need("npm")
+    world.write(
+        {
+            "project/package.json": "{}",
+            "project/.npmrc": "ignore-scripts=${SKIP}\n",
+            "home/.npmrc": "ignore-scripts=true\nfund=false\n",
+        }
+    )
+    report = world.drill("npm", checks=("script",))
+    check = report["managers"][0]["checks"][0]
+    assert (check["verdict"], report["exit_code"]) == ("inconclusive", 2)
+    assert check["detail"].endswith("may weaken it: ignore-scripts (project .npmrc)")
+
+
+def test_minutes_that_were_meant_as_days(world: World) -> None:
+    pnpm_project(world, "10.33.0", "minimumReleaseAge: 7\n")
+    entry = world.drill("pnpm", checks=("fresh",))["managers"][0]
+    assert entry["checks"][0]["verdict"] == THROUGH
+    assert "published 1 hour ago" in entry["checks"][0]["detail"]
+    assert entry["cooldown"]["written"] == "7 minutes"
+
+
+def test_pnpm_trusts_the_lockfile_if_told_to(world: World) -> None:
+    pnpm_project(world, "11.17.0", "minimumReleaseAge: 10080\ntrustLockfile: true\n")
+    assert world.verdicts("pnpm", checks=("lockfile",)) == {"lockfile": THROUGH}
+
+
+@pytest.mark.parametrize("place", ["project/uv.toml", "project/pyproject.toml"])
+def test_uv_no_config_turns_the_settings_off(world: World, place: str) -> None:
+    need("uv")
+    world.write({place: UV_WEEK if place.endswith("uv.toml") else "[tool.uv]\n" + UV_WEEK})
+    world.monkeypatch.setenv("UV_NO_CONFIG", "1")
+    assert world.verdicts("uv", checks=("fresh", "script")) == {"fresh": THROUGH, "script": THROUGH}
+
+
+def test_uv_config_file_replaces_the_other_files(world: World) -> None:
+    need("uv")
+    world.write({"project/uv.toml": UV_WEEK, "home/other.toml": "no-build = true\n"})
+    world.monkeypatch.setenv("UV_CONFIG_FILE", str(world.home / "other.toml"))
+    assert world.verdicts("uv", checks=("fresh", "script")) == {"fresh": THROUGH, "script": HELD}
+
+
+def test_uv_cooldown_of_one_index(world: World) -> None:
+    need("uv")
+    index = '[[index]]\nurl = "https://pypi.org/simple"\ndefault = true\nexclude-newer = false\n'
+    world.write({"project/uv.toml": UV_WEEK + index})
+    assert world.verdicts("uv", checks=("fresh",)) == {"fresh": THROUGH}
+
+
+def test_the_pip_of_the_project_is_used_but_never_reads_the_real_home(world: World) -> None:
+    real = need("pip3")
+    world.write(
+        {
+            "project/requirements.txt": "",
+            "project/venv/bin/pip": f'#!/bin/sh\nexec {quote(real)} "$@"\n',
+            "project/venv/pip.conf": "[global]\nuploaded-prior-to = P7D\n",
+        }
+    )
+    (world.project / "venv/bin/pip").chmod(0o755)
+    world.monkeypatch.setenv("PATH", f"{world.project}/venv/bin:{Path(real).parent}:/usr/bin:/bin")
+    ask, asked, used = Manager.ask, [], []
+
+    def watched(manager: Manager, command: list[str], *args, **extra):  # type: ignore[no-untyped-def]
+        asked.append(command[0])
+        used.append(manager.executable)
+        return ask(manager, command, *args, **extra)
+
+    world.monkeypatch.setattr(Manager, "ask", watched)
+    assert world.verdicts("pip", checks=("fresh",)) == {"fresh": HELD}
+    assert used == [str(world.project / "venv/bin/pip")]
+    assert asked == [real]

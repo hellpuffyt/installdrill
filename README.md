@@ -73,7 +73,8 @@ system and the environment.
 | 2 | no reliable answer: a check was inconclusive, a package manager in use was not tested, or the command was wrong |
 
 If you use Yarn, Bun, Deno, Poetry, PDM, Pipenv, Cargo, Go, Bundler or Composer in the project, the
-report lists it as `NOT TESTED` and the exit code is not 0, unless you choose with `--manager`.
+report lists it as `NOT TESTED` and the exit code is not 0, unless you choose with `--manager`. The
+same happens with a Python project that shows no sign of uv or pip.
 
 In CI, name the checks that must hold:
 
@@ -92,6 +93,7 @@ installdrill --check fresh --check transitive --check script
       "version": "0.12.15",
       "cooldown": {
         "days": 7.0,
+        "written": "7 days",
         "setting": "exclude-newer in pyproject.toml",
         "own_setting": true
       },
@@ -153,7 +155,11 @@ somebody already put in a reviewed lockfile. The report says what arrived; you d
   variables. The report names the host, and the check cannot pass. If it ignores those variables, the
   system refuses the connection. Then the report cannot name the host, and shows the failed install.
 - Settings are copied from a list of known names, and registry addresses are replaced. Credentials are
-  not copied. The report names settings that were left out.
+  not copied. The report names settings that were left out. If one of them is not known to be harmless,
+  no check can end as "held": it is inconclusive, and the exit code is not 0.
+- The temporary directory is removed at the end, also after Ctrl-C, `SIGTERM` or a closed terminal. After
+  `kill -9` (`SIGKILL`) nothing can clean up: a directory `installdrill-*` stays in your temporary
+  directory, and the last install may run on for a few seconds. You can delete the directory.
 
 What enforces each point, and where it ends, is in [SECURITY.md](SECURITY.md).
 
@@ -164,10 +170,13 @@ What enforces each point, and where it ends, is in [SECURITY.md](SECURITY.md).
   others may behave differently. fencegap covers more commands for cooldowns.
 - **Settings in parent directories are not found**, and neither are settings of single workspace members.
 - **Command-line options in your scripts or CI files are not seen**, such as `npm ci --ignore-scripts`.
-- **Settings outside the list are not copied.** They are named under "left out". Examples are
-  `[tool.uv.pip]`, explicit uv indexes, `overrides` and `.pnpmfile.cjs`. Exceptions for
-  package names only matter if they match `installdrill-*`.
-- **Your private registry is not contacted.** If it blocks new packages itself, the drill cannot see that.
+- **Settings outside the list are not copied.** They are named under "left out". Some cannot change the
+  result, such as `[tool.uv.pip]`, explicit uv indexes and `overrides`. With others the drill can
+  only find problems, not confirm that a check holds. Examples are `.pnpmfile.cjs`, `-r` in a
+  requirements file, `UV_DEFAULT_INDEX`, and values with `${VARIABLE}`. Exceptions for package names only
+  matter if they match `installdrill-*`.
+- **Your private registry is not contacted.** If it blocks new packages itself, or passes requests on
+  to the public registry, the drill cannot see that.
 - **pip:** requirements files with hashes, constraints files and `find-links` are not covered.
 - **Scripts:** `postinstall` and Python build steps are tried. `binding.gyp`, git dependencies and
   `.pth` files are not.

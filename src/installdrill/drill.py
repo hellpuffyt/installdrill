@@ -72,6 +72,10 @@ class Judge:
 
     def run(self, check: str) -> Result:
         result: Result = getattr(self, f"_{check}")()
+        doubts = self.manager.found.doubts
+        if result.verdict == HELD and doubts:
+            result.verdict = INCONCLUSIVE
+            result.detail += f"; but these settings were left out and may weaken it: {', '.join(doubts)}"
         return result
 
     # Trying ---------------------------------------------------------------------------------------
@@ -161,7 +165,9 @@ class Judge:
             published = next(r.published for r in self.registry.packages[FRESH] if r.version == version)
             age = self.manager.drill.now - published
             text = f"{verb} version {version}, published {_words(age)} ago"
-            if version == self.newest or (limit and age < timedelta(days=limit)):
+            # An hour-old package is never "held", even if the settings ask for a few minutes only.
+            recent = age < timedelta(hours=1, minutes=1)
+            if version == self.newest or recent or (limit and age < timedelta(days=limit)):
                 if action == RUN or seen.code == 0:
                     return result(GOT_THROUGH, text, seen.outside)
                 text = f"the command failed, but left version {version} on disk; {seen.why}"
@@ -236,7 +242,9 @@ class Judge:
         found, manager = self.manager.found, self.manager
         if manager.name in ("npm", "pnpm"):
             names = [f"{s}/{LOOKALIKE}" for s in sorted(found.scopes | set(manager.drill.scopes))]
-            missing = "no scope has its own registry; name one with --scope"
+            missing = "no scope is known; name one with --scope"
+            if not found.npm_registry:
+                missing = "no scope has its own registry; name one with --scope"
         else:
             names = [LOOKALIKE] if found.private_index and found.public_index else []
             missing = "the settings do not combine a private index with pypi.org"
@@ -257,6 +265,8 @@ class Judge:
 
 def _words(age: timedelta) -> str:
     hours = age.total_seconds() / 3600
+    if hours < 0.99:
+        return f"{hours * 60:.3g} minutes"
     if hours < 1.5:
         return "1 hour"
     return f"{hours / 24:.3g} days"
@@ -268,5 +278,6 @@ def telling_line(output: str, temporary: Path, home: Path) -> str:
     errors = [
         x for x in lines if "error" in x.lower() or "ERR" in x or "\u00d7" in x
     ]  # uv marks errors with a multiplication sign
-    line = re.sub(r"""["'(]*http://127\.0\.0\.1:.*""", "a test package", (errors or lines or [""])[0])
+    line = re.sub(r"[\x00-\x1f\x7f-\x9f]", "", (errors or lines or [""])[0])
+    line = re.sub(r"""["'(]*http://127\.0\.0\.1:.*""", "a test package", line)
     return line.replace(str(temporary), "<temporary directory>").replace(str(home), "~")[:120]

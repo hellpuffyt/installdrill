@@ -46,7 +46,7 @@ def test_unknown_and_unsafe_settings_stay_out() -> None:
     found = Settings()
     text = "email=a@b.example\nsave-prefix=${HOME}\nignore-scripts=true\nnpm_token_without_equals\nregistry=https://x.example\n"
     copied = settings.npmrc(text, "here", "http://127.0.0.1:1", found)
-    assert copied == "ignore-scripts=true\nregistry=http://127.0.0.1:1/npm/\n"
+    assert copied == "ignore-scripts=true\n"
     assert "npm_token_without_equals" not in " ".join(found.left_out)
     assert "save-prefix (here)" in found.left_out
 
@@ -64,9 +64,71 @@ def test_yaml_blocks() -> None:
     assert ("here", "minimumreleaseage", "60") in found.values
 
 
+@pytest.mark.parametrize(
+    ("text", "doubts"),
+    [
+        ("  minimumReleaseAge: 10080\n  allowBuilds:\n    x: true\n", 0),  # indented as a whole
+        ("{minimumReleaseAge: 10080}\n", 1),
+        ("minimumReleaseAge: 10080\n<<: *other\n", 1),
+        ("registries: {default: https://x.example}\n", 1),
+        ("registries:\n  default: ${URL}\n", 1),
+        ("somethingNew: true\n", 1),
+        ("catalog:\n  x: 1\nauditLevel: high\n", 0),
+    ],
+)
+def test_unread_yaml_is_a_doubt(text: str, doubts: int) -> None:
+    found = Settings()
+    copied = settings.pnpm_yaml(text, "here", "http://127.0.0.1:1", found)
+    assert len(found.doubts) == doubts
+    if text.startswith(" "):
+        assert copied == "minimumReleaseAge: 10080\nallowBuilds:\n  x: true\n"
+
+
+def test_npmrc_syntax() -> None:
+    found = Settings()
+    text = (
+        '"min-release-age" = "7"\nignore-scripts # note\nbefore=2026-01-01 ; https://x.example\n'
+        "registry=https://npm.acme.example/ # ours\n@\x1b[2Jevil:registry=https://x.example/\n"
+        "//x.example/:_authToken=abc\n[later]\nregistry=https://registry.npmjs.org/\nallow-git=none\n"
+    )
+    copied = settings.npmrc(text, "here", "http://127.0.0.1:1", found)
+    assert copied == 'min-release-age="7"\nignore-scripts\nbefore=2026-01-01\n'
+    assert found.npm_registry == "http://127.0.0.1:1/npm-private/"
+    assert found.scopes == set()
+    assert "\x1b" not in "".join(found.left_out)
+    assert found.doubts == ["registry (here)"]
+    assert "everything below a [section] line, which is ignored (here)" in found.left_out
+
+
+def test_environment_settings_that_are_not_copied_are_named() -> None:
+    found = Settings()
+    npm = {"npm_config_user_agent": "x", "npm_config_tag": "next", "NPM_CONFIG_REGISTRY": "https://a.example"}
+    assert settings.npm_environment(npm, "http://127.0.0.1:1", found) == {}
+    assert found.npm_registry == "http://127.0.0.1:1/npm-private/"
+    uv = {"UV_NO_VERIFY_HASHES": "1", "UV_CACHE_DIR": "/x", "UV_INDEX_ACME_PASSWORD": "x"}
+    assert settings.uv_environment(uv, found) == {}
+    assert found.doubts == ["tag (environment)", "no-verify-hashes (environment)"]
+
+
+def test_the_cooldown_is_shown_in_its_own_unit() -> None:
+    def shown(manager: str, key: str, value: str) -> str:
+        found = settings.window(manager, [("here", settings.plain(key), value)], NOW)
+        assert found
+        return found.written
+
+    assert shown("npm", "min-release-age", "7") == "7 days"
+    assert shown("pnpm", "minimumReleaseAge", "7") == "7 minutes"
+    assert shown("pnpm", "minimumReleaseAge", "10080") == "10080 minutes (7 days)"
+    assert shown("uv", "exclude-newer", "1 week") == "1 week"
+    assert shown("uv", "exclude-newer", "2026-01-01") == "30 days (2026-01-01)"
+
+
 def test_pip_priority() -> None:
     listed = "global.only-binary='one'\ninstall.only-binary='two'\n:env:.pre='1'\nglobal.cert='/x'\n"
-    env, options = settings.pip_settings(listed, "requests==1\n--pre\n", "http://127.0.0.1:1", Settings())
+    found = Settings()
+    lines = "requests==1 \\\n    --hash=sha256:00\n--pre\n-r more.txt\n"
+    env, options = settings.pip_settings(listed, lines, "http://127.0.0.1:1", found)
+    assert found.doubts == ["-r (requirements.txt)"]
     assert env["PIP_ONLY_BINARY"] == "two"
     assert env["PIP_INDEX_URL"] == "http://127.0.0.1:1/pypi/"
     assert options == ["--pre"]
@@ -78,6 +140,8 @@ def test_detection(tmp_path: Path) -> None:
     (tmp_path / "Cargo.toml").touch()
     (tmp_path / "pyproject.toml").write_text("[tool.poetry]\n")
     assert detect(tmp_path) == ([], ["yarn", "bun", "cargo"])
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "x"\n')
+    assert detect(tmp_path) == ([], ["yarn", "bun", "cargo", "python"])
     (tmp_path / "pnpm-workspace.yaml").touch()
     (tmp_path / "uv.lock").touch()
     assert detect(tmp_path)[0] == ["pnpm", "uv"]
@@ -126,6 +190,10 @@ def test_usage_errors(
 ) -> None:
     monkeypatch.setattr(cli, "enter_namespace", lambda arguments: None)
     assert cli.main([str(tmp_path / "absent")]) == 2
+    assert cli.main([str(tmp_path)]) == 2
+    assert cli.main([str(tmp_path), "--scope", "@\x1b[2J"]) == 2
+    assert "\x1b" not in (error := capsys.readouterr().err)
+    assert "a scope looks like" in error
     assert cli.main([str(tmp_path)]) == 2
     assert "no package manager was recognised" in capsys.readouterr().err
     (tmp_path / "package.json").write_text("[]")

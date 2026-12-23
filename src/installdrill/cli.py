@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 import shutil
 import signal
 import sys
@@ -52,8 +53,10 @@ def parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     args = parser().parse_args(argv)
-    # Ends like Ctrl-C, so that a time limit in CI does not leave the temporary directory behind.
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    # Ends like Ctrl-C, so that a time limit in CI or a closed terminal leaves nothing behind.
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        if signal.getsignal(number) != signal.SIG_IGN:  # as nohup sets it
+            signal.signal(number, lambda received, _: sys.exit(128 + received))
     try:
         enter_namespace(["-m", "installdrill", *argv])
         report = drill(args.project.resolve(), args.manager, args.check or list(CHECKS), args.scope)
@@ -76,8 +79,11 @@ def main(argv: list[str] | None = None) -> int:
 def drill(project: Path, wanted: list[str] | None, checks: list[str], scopes: list[str]) -> dict[str, Any]:
     if not project.is_dir():
         raise ValueError(f"not a directory: {project}")
+    if not all(re.fullmatch(r"@?[\w.~-]+", scope) for scope in scopes):
+        raise ValueError("a scope looks like @acme")
     names, others = (wanted, []) if wanted else detect(project)
-    not_tested = [{"manager": name, "reason": "not supported"} for name in others]
+    reasons = {"python": "nothing shows that it uses uv or pip; choose with --manager"}
+    not_tested = [{"manager": name, "reason": reasons.get(name, "not supported")} for name in others]
     if not names and not others:
         raise ValueError("no package manager was recognised here; name one with --manager")
     environ = dict(os.environ)
@@ -130,7 +136,13 @@ def _entry(manager: Manager, judge: Judge, results: list[Result]) -> dict[str, A
     return {
         "manager": manager.name,
         "version": manager.version,
-        "cooldown": window and {"days": window.days, "setting": window.source, "own_setting": window.native},
+        "cooldown": window
+        and {
+            "days": window.days,
+            "written": window.written,
+            "setting": window.source,
+            "own_setting": window.native,
+        },
         "settings_copied": list(dict.fromkeys(manager.found.used)),
         "settings_left_out": manager.found.left_out,
         "checks": [result.as_dict() for result in results],
@@ -150,7 +162,7 @@ def as_text(report: dict[str, Any], width: int = 100, color: bool = False) -> st
         elif cooldown["days"] is None:
             age = f"a cooldown that installdrill cannot read: {cooldown['setting']}"
         else:
-            age = f"cooldown of {cooldown['days']:.3g} days: {cooldown['setting']}"
+            age = f"cooldown of {cooldown['written']}: {cooldown['setting']}"
             if not cooldown["own_setting"]:
                 age += f", which is not a setting of {name}"
         lines += textwrap.wrap(f"  {age}", width, subsequent_indent="    ", break_on_hyphens=False)

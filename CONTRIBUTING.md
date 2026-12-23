@@ -21,14 +21,18 @@ python tests
 ```
 
 The full run makes many real installs and takes about three minutes. `python tests
-tests/test_units.py` takes a few seconds. On Linux use `python tests`, not `pytest`, because it first
+tests/test_units.py` takes a few seconds.
+
+**Linux has not been run yet**, neither the tool nor these tests. It waits for the first run of the CI.
+The steps are meant to be the same there, but use `python tests`, not `pytest`, because it first
 enters the network namespace that a drill needs.
 
 ## Rules
 
 - **Nothing leaves loopback.** The sandbox rules get stricter, not looser.
 - **Settings are copied from a list.** Add a setting to the list only if it changes which packages
-  arrive, and only if it cannot hold a credential.
+  arrive, and only if it cannot hold a credential. Any other setting makes "held" impossible, unless
+  it is in the list of harmless ones. Add it there only if it cannot change which test package arrives.
 - **"Held" has to be earned.** A plain package must arrive under the same settings, and the test
   package must arrive when the protections are off. Otherwise the verdict is "inconclusive".
 - **Look at the disk.** A verdict never depends on what a package manager prints.

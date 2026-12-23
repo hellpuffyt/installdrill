@@ -35,10 +35,17 @@ Only settings that are named in `settings.py` are copied. Registry addresses are
 user name and password in them. A value that contains an address or `${VARIABLE}` is not copied. The report
 names settings that were left out, but not their values, and hides names that look like a credential
 or contain a server address. `.pnpmfile.cjs`, `.pnpmfile.mjs`, the `scripts` of your `package.json`
-and your build settings are never copied, so none of your code runs.
+and your build settings are never copied, so they do not run.
+
+**One file of the project does run:** if there is a `.venv/bin/pip` or `venv/bin/pip`, that is the pip
+under test. It runs in the sandbox with the temporary home directory. On macOS it cannot read the usual
+credential files. On Linux it can, but it cannot send them anywhere. If your `PATH` contains a
+directory of the project, such as `node_modules/.bin`, the package managers there are used in the same way.
+Do not drill a project whose programs you would not start.
 
 Two commands read your real settings, inside the same sandbox but with your real home directory:
-`npm config get globalconfig` and `pip config list`. Their output stays in memory.
+`npm config get globalconfig` and `pip config list`. For these, programs inside the project are never
+used. Their output stays in memory.
 
 ## Limits of that control
 

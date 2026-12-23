@@ -48,7 +48,8 @@ A test sets an impossible `required-version` for uv. Every install fails, and ev
 Copying the settings files and removing credentials was rejected. It fails open: a credential in an
 unknown place would be copied. Instead, settings are copied by name from a list, and the environment
 of the package manager starts empty. The cost is that a relevant setting that is missing from
-the list is not tested. The report names what was left out.
+the list is not tested. The report names what was left out, and since the review in section 7 no check
+ends in "held" if such a setting is not known to be harmless.
 
 A line without `=` in `.npmrc` could be a token that was pasted by itself. Its text is not shown.
 
@@ -83,7 +84,30 @@ absent, pnpm is reported as not tested. Testing another version would answer a d
 - **uvx** reads user settings but not project settings, as documented.
 - **pnpm 10.33.0** did not apply `minimumReleaseAge` from `pnpm-workspace.yaml` to `pnpm dlx`.
 
-## 7. Evidence that the safety tests can fail
+## 7. What an independent review found
+
+The first complete version said "held", with exit code 0, in cases where the real package manager
+let the package in. Each case was reproduced with a test that failed on the old code, and then fixed.
+
+- **uv:** `UV_NO_CONFIG` and `UV_CONFIG_FILE` were ignored without a word. The drill now follows
+  both. `exclude-newer` of a single index was dropped; it is copied now.
+- **`.npmrc` sections:** npm and pnpm ignore everything below a line such as `[install]`. The drill
+  dropped only that line and applied the rest.
+- **Minutes meant as days:** `minimumReleaseAge: 7` is seven minutes in pnpm. An hour-old version was
+  installed, obeyed that limit, and was reported as "held". An hour-old version is now never "held", and
+  the report shows the cooldown in its own unit.
+- **`trustLockfile`** of pnpm 11 was missing from the list.
+- **The general cause** was that a setting could be left out and the check could still pass. Now
+  every such setting blocks "held", unless it is in a list of harmless ones. An unknown setting is not
+  harmless. The cost is more inconclusive results, for example for every project with a `.pnpmfile.cjs`.
+
+Also fixed: YAML files that are indented as a whole or written on one line lost their settings; a private
+default registry gave a false alarm in `lookalike`; a comment after a value in `.npmrc` was not
+understood; a scope name could put control characters into the report; a closed terminal left files
+behind; the Python half of a mixed project was not mentioned; and the project's own pip could read the
+real home directory while it was asked for its settings.
+
+## 8. Evidence that the safety tests can fail
 
 `test_the_credential_test_can_fail` adds a planted credential to the clean copy. The same search
 that must find nothing then finds it on disk and in a request.
@@ -92,17 +116,17 @@ For the fallback tests, the real npm, pnpm, uv and pip are started with the publ
 Each is caught, and the host is named. Another test uses a program that ignores the proxy. The sandbox refuses
 it, and no check passes.
 
-## 8. Not done
+## 9. Not done
 
 - **Linux has not been run.** The namespace code is there and must pass the same proof before a
   drill. CI will be the first real run.
 - `npm install -g`, Yarn, Bun and Deno.
 - npm 12 and newer pnpm versions.
 
-## 9. Test runs, 23 December 2026, macOS 27.0.1
+## 10. Test runs, 23 December 2026, macOS 27.0.1
 
-All 52 tests passed on version `3ebd7b1`, in two jobs, with npm 11.17.0, pnpm 9.15.9, 10.33.0 and
-11.17.0, uv 0.12.15 and pip 26.3. None was skipped. Later commits change only documents.
+The last complete run was on version `3ebd7b1`, **before** the fixes of section 7: all 52 tests passed, in
+two jobs, with npm 11.17.0, pnpm 9.15.9, 10.33.0 and 11.17.0, uv 0.12.15 and pip 26.3. None was skipped.
 
 ```text
 $ python tests -q --durations=3 tests/test_installs.py
@@ -111,8 +135,11 @@ $ python tests -q --durations=3 tests/test_safety.py tests/test_units.py
 36 passed in 53.11s
 ```
 
+After the fixes, the new tests and the unit tests passed one group at a time. The complete run, the
+results table and the pictures of the README have not been repeated yet.
+
 Earlier runs on a very busy machine were cut off by a time limit of 178 seconds. No test had failed in them.
 
-## 10. Licences
+## 11. Licences
 
 There are no runtime dependencies. For development: ruff, mypy and pytest, all MIT.
