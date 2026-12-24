@@ -163,25 +163,35 @@ it, and no check passes.
 
 ## 10. Test runs, 24 December 2026, macOS 27.0.1
 
-All 77 tests passed on version `b8473d1`, which contains the fixes of section 7, with npm 11.17.0, pnpm 9.15.9,
-10.33.0 and 11.17.0, uv 0.12.15 and pip 26.3. None was skipped. The install tests ran in three parts to keep
-each job short; `-k` selected the parts, and each test ran once. Later commits change only documents and
-pictures.
+All 142 tests passed, with npm 11.17.0, pnpm 9.15.9, 10.33.0 and 11.17.0, uv 0.12.15 and pip 26.3. None was
+skipped. They ran in parts, two at a time, on a busy machine; `-k` selected the parts, and together they contain each
+test once. The part marked with a star ran on version `bf29cca`, the others on `8992431`. The only difference between the
+two is one expectation in a test of the starred part. Later commits change only documents.
 
 ```text
-$ python tests -q tests/test_installs.py      (pnpm)
-7 passed, 22 deselected in 46.25s
-$ python tests -q tests/test_installs.py      (npm)
-10 passed, 19 deselected in 22.26s
-$ python tests -q tests/test_installs.py      (uv and pip)
-12 passed, 17 deselected in 21.38s
+$ python tests -q tests/test_against_real_installs.py
+npm                       8 passed in 36.91s
+pnpm, registry variables  6 passed in 20.40s
+pip                       9 passed in 39.77s
+uv, environments          6 passed in 28.50s
+$ python tests -q tests/test_installs.py
+npm                       7 passed in 31.45s
+pnpm                      6 passed in 47.62s
+uv and pip *             16 passed in 57.99s
 $ python tests -q tests/test_safety.py
-18 passed in 40.82s
+fallback and others       4 passed in 24.75s
+the rest                 17 passed in 40.76s
 $ python tests -q tests/test_units.py
-30 passed in 0.56s
+                         63 passed in 2.37s
 ```
 
-`tools/matrix.py` ran on the same version. Its 15 rows are equal to those from before the fixes.
+The first run of these parts was not clean. pip printed a warning about its cache, the new rule took that for an
+unknown setting, and every pip check became inconclusive. pip is now asked without its cache.
+
+On `5af6136`, the version before the second review, 19 of the 29 tests in `test_against_real_installs.py` fail: 15
+settings that a real install does not obey, two about pip environments and two about registry variables.
+
+`tools/matrix.py` ran on `8992431`. Its 15 rows are equal to those in the README.
 
 ## 11. Licences
 

@@ -20,7 +20,7 @@ ruff check . && ruff format --check . && mypy
 python tests
 ```
 
-The full run makes many real installs and takes about three minutes. `python tests
+The full run makes many real installs and takes about six minutes. `python tests
 tests/test_units.py` takes a few seconds.
 
 **Linux has not been run yet**, neither the tool nor these tests. It waits for the first run of the CI.
