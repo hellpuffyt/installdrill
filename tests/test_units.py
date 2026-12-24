@@ -318,3 +318,12 @@ def test_a_named_check_that_does_not_apply_is_not_a_pass(world: World) -> None:
     arguments = [str(world.project), "--manager", "pip"]
     assert cli.main([*arguments, "--check", "fresh"]) == 0
     assert cli.main([*arguments, "--check", "fresh", "--check", "runner"]) == 2
+
+
+@pytest.mark.parametrize("mark", ["\x0b", "\x0c", "\x1c", "\x85", "\u2028", "\u2029"])
+def test_a_comment_ends_only_where_the_package_managers_end_it(mark: str) -> None:
+    """Python's splitlines() also ends a line at these characters."""
+    found = Settings()
+    settings.pnpm_yaml(f"# note{mark}ignoreScripts: true\n", "a", "http://x", found)
+    settings.npmrc(f"# note{mark}ignore-scripts=true\n", "b", "http://x", found)
+    assert found.values == []

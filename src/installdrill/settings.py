@@ -186,9 +186,12 @@ def unsafe(text: str) -> bool:
 # npm and pnpm ------------------------------------------------------------------------------------
 
 
+LINE_END = r"\r\n|\r|\n"  # splitlines() would end a line at more characters than npm and pnpm do
+
+
 def npmrc(text: str, place: str, registry: str, found: Settings) -> str:
     lines = []
-    for number, raw in enumerate(re.split(r"\r\n|\r|\n", text), 1):
+    for number, raw in enumerate(re.split(LINE_END, text), 1):
         if not raw.strip() or raw.strip()[0] in "#;":
             continue
         if re.fullmatch(r"\[[^\]]*\]\s*", raw):
@@ -237,10 +240,12 @@ def pnpm_yaml(text: str, place: str, registry: str, found: Settings) -> str:
     style, is reported as unreadable. Use a YAML parser if that turns out to matter.
     """
     blocks: list[tuple[str, list[str]]] = []
-    content = [line for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+    content = [
+        line for line in re.split(LINE_END, text) if line.strip() and not line.lstrip().startswith("#")
+    ]
     if content and content[0].rstrip() == "---":
         del content[0]
-    for line in textwrap.dedent("\n".join(content)).splitlines():
+    for line in filter(None, textwrap.dedent("\n".join(content)).split("\n")):
         top = re.match(r"""["']?([A-Za-z][\w.-]*)["']?\s*:(?:\s|$)""", line)
         if top:
             blocks.append((top[1], [line]))
