@@ -231,8 +231,9 @@ def test_the_pip_of_the_project_is_used_but_never_reads_the_real_home(world: Wor
 
     world.monkeypatch.setattr(Manager, "ask", watched)
     assert world.verdicts("pip", checks=("fresh",)) == {"fresh": HELD}
-    assert used == [str(world.project / "venv/bin/pip")]
-    assert asked == [real]
+    # Two questions, one for the global file and one for the user's.
+    assert used == [str(world.project / "venv/bin/pip")] * 2
+    assert asked == [real] * 2
 
 
 @pytest.mark.parametrize("manager", ["npm", "uv"])
