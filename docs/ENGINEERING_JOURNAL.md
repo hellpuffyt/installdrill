@@ -129,22 +129,27 @@ it, and no check passes.
 - `npm install -g`, Yarn, Bun and Deno.
 - npm 12 and newer pnpm versions.
 
-## 10. Test runs, 23 December 2026, macOS 27.0.1
+## 10. Test runs, 24 December 2026, macOS 27.0.1
 
-The last complete run was on version `3ebd7b1`, **before** the fixes of section 7: all 52 tests passed, in
-two jobs, with npm 11.17.0, pnpm 9.15.9, 10.33.0 and 11.17.0, uv 0.12.15 and pip 26.3. None was skipped.
+All 77 tests passed on version `b8473d1`, which contains the fixes of section 7, with npm 11.17.0, pnpm 9.15.9,
+10.33.0 and 11.17.0, uv 0.12.15 and pip 26.3. None was skipped. The install tests ran in three parts to keep
+each job short; `-k` selected the parts, and each test ran once. Later commits change only documents and
+pictures.
 
 ```text
-$ python tests -q --durations=3 tests/test_installs.py
-16 passed in 132.39s (0:02:12)
-$ python tests -q --durations=3 tests/test_safety.py tests/test_units.py
-36 passed in 53.11s
+$ python tests -q tests/test_installs.py      (pnpm)
+7 passed, 22 deselected in 46.25s
+$ python tests -q tests/test_installs.py      (npm)
+10 passed, 19 deselected in 22.26s
+$ python tests -q tests/test_installs.py      (uv and pip)
+12 passed, 17 deselected in 21.38s
+$ python tests -q tests/test_safety.py
+18 passed in 40.82s
+$ python tests -q tests/test_units.py
+30 passed in 0.56s
 ```
 
-After the fixes, the new tests and the unit tests passed one group at a time. The complete run, the
-results table and the pictures of the README have not been repeated yet.
-
-Earlier runs on a very busy machine were cut off by a time limit of 178 seconds. No test had failed in them.
+`tools/matrix.py` ran on the same version. Its 15 rows are equal to those from before the fixes.
 
 ## 11. Licences
 
