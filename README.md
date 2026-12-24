@@ -68,13 +68,15 @@ system and the environment.
 
 | Exit code | Meaning |
 |---|---|
-| 0 | every check that applies held |
+| 0 | every check that applies held; checks that you name with `--check` must apply |
 | 1 | something got through |
-| 2 | no reliable answer: a check was inconclusive, a package manager in use was not tested, or the command was wrong |
+| 2 | no reliable answer: a check was inconclusive, a check that you named does not apply, a package manager in use was not tested, or the command was wrong |
 
 If you use Yarn, Bun, Deno, Poetry, PDM, Pipenv, Cargo, Go, Bundler or Composer in the project, the
 report lists it as `NOT TESTED` and the exit code is not 0, unless you choose with `--manager`. The
-same happens with a Python project that shows no sign of uv or pip.
+same happens with a Python project that shows no sign of uv or pip. The signs are lockfiles, settings
+files, `packageManager` and `devEngines` in `package.json`, and the tables in `pyproject.toml`. A
+package manager that only a script or a CI file mentions is not noticed.
 
 In CI, name the checks that must hold:
 
@@ -155,10 +157,10 @@ somebody already put in a reviewed lockfile. The report says what arrived; you d
   variables. The report names the host, and the check cannot pass. If it ignores those variables, the
   system refuses the connection. Then the report cannot name the host, and shows the failed install.
 - Settings are copied from a list of known names, and registry addresses are replaced. Credentials are
-  not copied. The report names settings that were left out. If one of them is not known to be harmless,
-  no check can end as "held": it is inconclusive, and the exit code is not 0. If a name looks like a
-  credential, the report hides it but still says that something was left out, and gives the line in
-  `.npmrc` and `requirements.txt`, so that you can look.
+  not copied. The report lists what was left out. If something was left out, or not understood, and is not
+  known to be harmless, no check can end as "held": it is inconclusive, and the exit code is not 0.
+  Only names of settings that installdrill knows are shown, because any other text could be a pasted
+  credential. For the rest the report gives the file, and the line in `.npmrc` and `requirements.txt`.
 - The temporary directory is removed at the end, also after Ctrl-C, `SIGTERM` or a closed terminal. After
   `kill -9` (`SIGKILL`) nothing can clean up: a directory `installdrill-*` stays in your temporary
   directory, and the last install may run on for a few seconds. You can delete the directory.
@@ -170,13 +172,18 @@ What enforces each point, and where it ends, is in [SECURITY.md](SECURITY.md).
 - **"Held" is not proof of safety.** It means that these packages, with this version, did not get through.
 - **One command per check.** `npm install -g`, `npm update`, `uv pip install`, `uv tool install` and
   others may behave differently. fencegap covers more commands for cooldowns.
-- **Settings in parent directories are not found**, and neither are settings of single workspace members.
+- **Settings in parent directories are not used.** If the package manager would take settings from there, as
+  in a workspace, no check can end as "held". Drill the root of the workspace instead.
 - **Command-line options in your scripts or CI files are not seen**, such as `npm ci --ignore-scripts`.
-- **Settings outside the list are not copied.** They are named under "left out". Some cannot change the
-  result, such as `[tool.uv.pip]`, explicit uv indexes and `overrides`. With others the drill can
-  only find problems, not confirm that a check holds. Examples are `.pnpmfile.cjs`, `-r` in a
-  requirements file, `UV_DEFAULT_INDEX`, and values with `${VARIABLE}`. Exceptions for package names only
+- **Settings outside the list are not copied.** Some cannot change the result, such as `[tool.uv.pip]`,
+  explicit uv indexes and `overrides`. With others the drill can only find problems, not confirm that a
+  check holds. Examples are `.pnpmfile.cjs`, `userconfig` in `.npmrc`, `-r` in a requirements file,
+  `PIP_CONFIG_FILE`, `UV_DEFAULT_INDEX`, and values with `${VARIABLE}`. Exceptions for package names only
   matter if they match `installdrill-*`.
+- **Your own lockfile is not tested.** The drill makes one for its test packages. A real lockfile without
+  integrity hashes is not noticed by `tampered`.
+- **Every address except the usual public ones counts as private** in `lookalike`. A public mirror is
+  therefore reported like a private registry.
 - **Your private registry is not contacted.** If it blocks new packages itself, or passes requests on
   to the public registry, the drill cannot see that.
 - **pip:** requirements files with hashes, constraints files and `find-links` are not covered.
@@ -189,13 +196,17 @@ What enforces each point, and where it ends, is in [SECURITY.md](SECURITY.md).
 
 ## Compared with other tools
 
-Read on 23 December 2026.
+Read on 23 and 24 December 2026.
 
 - **fencegap**: a table of npm, pnpm, Yarn and Bun commands against the settings files, from real installs. Use it
   to look up how a command behaves in general. It covers Yarn, Bun and global installs, and this tool does not.
 - **supply-chain-hardening**: sets up protections for many package managers on a host and verifies
   that they are active. Its verifier mostly asks each tool for its settings and tries a few things
-  directly. By design it does not install packages from a registry.
+  directly.
+- **[dependency-cooldown](https://github.com/fullstack-school/dependency-cooldown)**: tests what npm, pnpm,
+  Yarn and Bun install under a cooldown, also from a local registry with chosen publish times. It has a
+  CI check for young entries in your real lockfile, which this tool does not have. It uses its own test
+  settings, not those of your project.
 - Others, such as [gestate](https://github.com/lincolnloop/gestate), write or check cooldown settings.
 
 Finding cooldowns that are ignored, and checking that settings are active, are not new. The tools

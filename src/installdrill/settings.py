@@ -6,11 +6,14 @@ harmless is a doubt: no check may end in "held" then. Every registry address is 
 the loopback registry. Files are only read, never written.
 """
 
+import ast
+import configparser
 import json
 import re
+import shlex
 import textwrap
 import tomllib
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from typing import Any
@@ -48,17 +51,17 @@ HARMLESS = {
         deploy-all-files depth editor enable-pre-post-scripts engine-strict extend-node-path
         fetch-retries fetch-retry-factor fetch-retry-maxtimeout fetch-retry-mintimeout fetch-timeout
         foreground-scripts format-package-lock fund git git-checks git-tag-version global-bin-dir
-        global-dir globalconfig heading hoist-pattern http-proxy https-proxy
+        global-dir heading hoist-pattern http-proxy https-proxy
         ignore-workspace-root-check init-author-email init-author-name init-author-url init-license
         init-module init-type init-version init.author.email init.author.name init.author.url
         init.license init.module init.version key legacy-peer-deps link-workspace-packages
         local-address loglevel logs-dir logs-max maxsockets message modules-dir network-concurrency
         no-proxy node-gyp node-version noproxy omit optional overrides package-extensions
-        package-import-method patched-dependencies peer-dependency-rules prefer-offline prefix
+        package-import-method patched-dependencies peer-dependency-rules prefer-offline
         production progress provenance proxy public-hoist-pattern reporter save save-peer
         save-workspace-protocol shared-workspace-lockfile sign-git-commit sign-git-tag state-dir
         store-dir strict-peer-dependencies strict-peer-deps strict-ssl supported-architectures
-        tag-version-prefix timing umask unicode update-config update-notifier user-agent userconfig
+        tag-version-prefix timing umask unicode update-config update-notifier user-agent
         virtual-store-dir workspace-concurrency workspaces
     """.split(),
     "uv": """
@@ -75,7 +78,7 @@ HARMLESS = {
     "pip": """
         break-system-packages cache-dir cert client-cert
         disable-pip-version-check e editable hash keyring-provider log no-cache-dir no-color
-        no-input no-warn-script-location prefix progress-bar proxy python quiet require-hashes
+        no-input no-warn-script-location prefix progress-bar proxy quiet require-hashes
         require-virtualenv retries root-user-action target timeout trusted-host user verbose
     """.split(),
 }
@@ -86,7 +89,27 @@ CREDENTIALS = re.compile(
     r"|index-.+-(?:username|password)|publish-(?:username|password|token)",
     re.I,
 )
-PUBLIC_HOSTS = {"pypi.org", "pypi.python.org", "registry.npmjs.org", "registry.yarnpkg.com"}
+# Other names that a report may show. They are never copied, and each is a doubt.
+SHOWN = {
+    "npm": """
+        config-dependencies config-dir cpu dedupe-injected-deps dedupe-peer-dependents dedupe-peers
+        force global global-pnpmfile globalconfig ignore-pnpmfile include include-workspace-root
+        install-links install-strategy libc location lockfile lockfile-dir lockfile-version
+        named-registries node-options npmrc-auth-file offline os package package-lock-only
+        pnpmfile pnpmfile.cjs pnpmfile.mjs prefer-online prefix registries registry script-shell
+        shell-emulator shrinkwrap tag userconfig workspace
+    """.split(),
+    "uv": """
+        default-index extra-index-url find-links format frozen ignore-error-codes index index-url
+        isolated locked no-config no-index no-sources no-sync no-verify-hashes offline preview
+        preview-features project working-dir
+    """.split(),
+    "pip": """
+        c constraint extra-index-url f find-links i ignore-installed index-url no-build-isolation
+        no-deps no-index pip-configuration python r requirement src use-deprecated use-feature
+    """.split(),
+}
+PUBLIC_HOSTS = {"test.pypi.org", "pypi.org", "pypi.python.org", "registry.npmjs.org", "registry.yarnpkg.com"}
 
 
 def plain(key: str) -> str:
@@ -97,6 +120,7 @@ def plain(key: str) -> str:
 _NPM = {plain(k) for k in NPM_KEYS}
 _UV = {plain(k) for k in UV_KEYS}
 _PIP = {plain(k) for k in PIP_KEYS}
+_SHOWN = {plain(k) for keys in [NPM_KEYS, UV_KEYS, PIP_KEYS, *SHOWN.values()] for k in keys}
 _HARMLESS = {
     family: {plain(k) for k in [*keys, *SET_BY_RUNNERS.get(family, [])]} for family, keys in HARMLESS.items()
 }
@@ -112,7 +136,7 @@ class Settings:
     doubts: list[str] = field(default_factory=list)  # left out, and may weaken a protection
     values: list[tuple[str, str, Any]] = field(default_factory=list)  # place, plain key, value
     scopes: set[str] = field(default_factory=set)
-    npm_registry: str = ""  # stands in for the default registry; the first place that sets it wins
+    npm_registry: bool = False  # npm: something replaces registry.npmjs.org
     public_index: bool = False
     private_index: bool = False
     default_index: bool = False  # uv: something replaces pypi.org
@@ -122,19 +146,36 @@ class Settings:
         self.values.append((place, plain(key), value))
 
     def drop(self, place: str, key: str, line: int = 0) -> None:
-        """Only the name is noted. A name that could be or contain a credential is described instead."""
-        harmless = plain(key.removeprefix("pnpm.").lstrip("-")) in _HARMLESS[self.family]
+        """Notes a setting that is not copied. It is a doubt unless it is known to be harmless.
+
+        A name is shown only if it is a known one, because any other could be a pasted credential.
+        """
+        name = plain(key.removeprefix("pnpm.").lstrip("-"))
+        harmless = name in _HARMLESS[self.family]
+        # The drill looks for these files itself: npm says where, and the environment is followed.
+        if self.family == "npm" and (place, name) in {
+            ("user .npmrc", "prefix"),
+            ("environment", "prefix"),
+            ("environment", "userconfig"),
+            ("environment", "globalconfig"),
+        }:
+            harmless = True
         if CREDENTIALS.fullmatch(key):
             harmless, key = True, "a credential"
-        elif not harmless and re.search(r"auth|passw|token|user|secret|cert|key", key, re.I):
-            key = "a setting whose name is hidden because it looks like a credential"
-        elif not re.fullmatch(r"-{0,2}[A-Za-z][\w.-]{0,40}", key):
-            key = "a line that installdrill cannot read"
+        elif not harmless and name not in _SHOWN:
+            key = "something that installdrill does not know"
         note = f"{key} ({place}{f', line {line}' if line else ''})"
-        if not harmless and note not in self.doubts:
-            self.doubts.append(note)
         if note not in self.left_out:
             self.left_out.append(note)
+        if not harmless:
+            self.doubt(note)
+
+    def doubt(self, note: str) -> None:
+        """After this, no check can end as "held"."""
+        if note not in self.left_out:
+            self.left_out.append(note)
+        if note not in self.doubts:
+            self.doubts.append(note)
 
 
 def unsafe(text: str) -> bool:
@@ -146,9 +187,7 @@ def unsafe(text: str) -> bool:
 
 
 def npmrc(text: str, place: str, registry: str, found: Settings) -> str:
-    """The line for the default registry is not included, see `npm_registry`."""
     lines = []
-    default = ""
     for number, raw in enumerate(re.split(r"\r\n|\r|\n", text), 1):
         if not raw.strip() or raw.strip()[0] in "#;":
             continue
@@ -167,14 +206,14 @@ def npmrc(text: str, place: str, registry: str, found: Settings) -> str:
                 found.scopes.add(scope[1])
                 found.used.append(f"registry of one scope ({place})")
             else:
-                default = _npm_root(value, registry)
+                lines.append(f"registry={_npm_root(value, registry)}")
+                found.npm_registry = True
                 found.used.append(f"registry ({place})")
         elif plain(key) in _NPM and not unsafe(value):
             lines.append(f"{key}={value}" if equals else key)
             found.keep(place, key.removesuffix("[]"), value.strip("\"'") or "true")
         else:
             found.drop(place, key if equals else "", number)
-    found.npm_registry = found.npm_registry or default
     return "\n".join([*lines, ""])
 
 
@@ -198,11 +237,9 @@ def pnpm_yaml(text: str, place: str, registry: str, found: Settings) -> str:
     style, is reported as unreadable. Use a YAML parser if that turns out to matter.
     """
     blocks: list[tuple[str, list[str]]] = []
-    content = [
-        line
-        for line in text.splitlines()
-        if line.strip() and not line.lstrip().startswith("#") and line.strip() not in ("---", "...")
-    ]
+    content = [line for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+    if content and content[0].rstrip() == "---":
+        del content[0]
     for line in textwrap.dedent("\n".join(content)).splitlines():
         top = re.match(r"""["']?([A-Za-z][\w.-]*)["']?\s*:(?:\s|$)""", line)
         if top:
@@ -218,16 +255,20 @@ def pnpm_yaml(text: str, place: str, registry: str, found: Settings) -> str:
             out.append("packages: ['.']")
         elif key == "registries":
             out.append("registries:")
-            if lines[0].partition(":")[2].partition(" #")[0].strip() or "${" in block:
-                found.drop(place, key)  # on one line, or depends on a variable
-            default = re.search(r"""^\s+["']?default["']?\s*:\s*(\S+)""", block, re.M)
-            if default:
-                root = _npm_root(default[1], registry)
-                out.append(f"  default: {root}")
-                found.npm_registry = found.npm_registry or root
-            for scope, url in re.findall(r"""^\s+["']?(@[\w.-]+)["']?\s*:\s*(\S+)""", block, re.M):
-                out.append(f"  '{scope}': {_npm_root(url, registry)}")
-                found.scopes.add(scope)
+            if lines[0].partition(":")[2].partition(" #")[0].strip():
+                found.drop(place, key)  # on one line
+            for line in lines[1:]:
+                entry = re.fullmatch(
+                    r"""\s+(["']?)(default|@[\w.-]+)\1\s*:\s+(["']?)(https?://[^\s"'$]+)\3(?:\s+#.*)?""", line
+                )
+                if not entry:
+                    found.drop(place, key)
+                    continue
+                out.append(f"  '{entry[2]}': {_npm_root(entry[4], registry)}")
+                if entry[2] == "default":
+                    found.npm_registry = True
+                else:
+                    found.scopes.add(entry[2])
             found.used.append(f"registries ({place})")
         elif plain(key) in _NPM and not unsafe(block):
             out.append(block)
@@ -238,7 +279,8 @@ def pnpm_yaml(text: str, place: str, registry: str, found: Settings) -> str:
     return "\n".join([*out, ""])
 
 
-def package_json(text: str, found: Settings) -> dict[str, Any]:
+def package_json(text: str, found: Settings, theirs: Settings) -> dict[str, Any]:
+    """`theirs` takes the notes on the "pnpm" block, which npm does not read."""
     place = "package.json"
     source = json.loads(text)
     kept: dict[str, Any] = {}
@@ -254,21 +296,25 @@ def package_json(text: str, found: Settings) -> dict[str, Any]:
         for key, value in pnpm.items():
             if plain(key) in _NPM and not unsafe(json.dumps(value)):
                 kept["pnpm"][key] = value
-                found.keep(place, key, value)
+                theirs.keep(place, key, value)
             else:
-                found.drop(place, f"pnpm.{key}")
+                theirs.drop(place, f"pnpm.{key}")
+    elif pnpm is not None:
+        theirs.drop(place, "pnpm")
     return kept
 
 
-def npm_environment(environ: dict[str, str], registry: str, found: Settings) -> dict[str, str]:
+def npm_environment(manager: str, environ: dict[str, str], registry: str, found: Settings) -> dict[str, str]:
+    """npm reads npm_config_*. Which prefix pnpm reads depends on its version, so pnpm gets both."""
     kept = {}
     for name, value in environ.items():
-        match = re.match(r"p?npm_config_(.+)", name, re.I)
+        match = re.match(r"p?npm_config_(.+)" if manager == "pnpm" else r"npm_config_(.+)", name, re.I)
         if not match or not value:
             continue
         key = match[1].lower().replace("_", "-")
         if key == "registry":
-            found.npm_registry = _npm_root(value, registry)
+            kept[name] = _npm_root(value, registry)
+            found.npm_registry = True
             found.used.append("registry (environment)")
         elif plain(key) in _NPM and not unsafe(value):
             kept[name] = value
@@ -341,6 +387,12 @@ def uv_file(text: str, is_pyproject: bool) -> dict[str, Any]:
     return dict(table)
 
 
+def uv_switch(value: str) -> bool | None:
+    known = {"1": True, "true": True, "t": True, "yes": True, "y": True, "on": True}
+    known |= {"0": False, "false": False, "f": False, "no": False, "n": False, "off": False}
+    return known.get(value.lower())
+
+
 def uv_environment(environ: dict[str, str], found: Settings) -> dict[str, str]:
     kept = {}
     for name, value in environ.items():
@@ -349,6 +401,8 @@ def uv_environment(environ: dict[str, str], found: Settings) -> dict[str, str]:
             if plain(key) in _UV and not unsafe(value):
                 kept[name] = value
                 found.keep("environment", key.lower().replace("_", "-"), value)
+            elif key == "NO_CONFIG" and uv_switch(value) is None:
+                found.drop("environment", "no-config")
             elif key not in ("CONFIG_FILE", "NO_CONFIG"):  # these two are followed, see Uv.load
                 found.drop("environment", key.lower().replace("_", "-"))
     return kept
@@ -357,21 +411,65 @@ def uv_environment(environ: dict[str, str], found: Settings) -> dict[str, str]:
 # pip ---------------------------------------------------------------------------------------------
 
 
-def pip_settings(
-    config_list: str, requirements: str, registry: str, found: Settings
-) -> tuple[dict[str, str], list[str]]:
-    """Turns the output of `pip config list` into variables, and keeps option lines of requirements.txt.
+def pip_listed(output: str, found: Settings) -> list[tuple[str, str, str]]:
+    """Section, name and value from the output of `pip config list`."""
+    entries = []
+    for line in output.splitlines():
+        match = re.fullmatch(r"""([^\s=]+)\.([^\s=.]+)=(["'].*["'])""", line)
+        try:
+            entries.append((match[1], match[2], str(ast.literal_eval(match[3])))) if match else None
+        except (SyntaxError, ValueError):
+            match = None
+        if not match and line.strip():
+            found.drop("pip configuration", "pip-configuration")
+    return entries
 
-    pip gives [install] priority over [global], and the environment priority over both.
+
+def pip_file(text: str) -> list[tuple[str, str, str]]:
+    """The same from a pip.conf, read with the parser that pip uses."""
+    parser = configparser.RawConfigParser()
+    try:
+        parser.read_string(text)
+    except configparser.Error as error:
+        raise ValueError(f"a pip.conf cannot be read: {type(error).__name__}") from None
+    return [
+        (section, key.lower().replace("_", "-").removeprefix("--"), value)
+        for section in parser.sections()
+        for key, value in parser.items(section)
+    ]
+
+
+def requirement_lines(text: str) -> Iterator[tuple[int, str]]:
+    """Joins continued lines and removes comments, in the order and with the exceptions of pip."""
+    start, parts = 0, [""]
+    lines = text.splitlines()
+    for number, line in enumerate(lines, 1):
+        start = start or number
+        comment = re.match(r"\s*#", line)
+        continued = line.endswith("\\") and not comment
+        parts.append(line.strip("\\") if continued else f" {line}" if comment else line)
+        if not continued or number == len(lines):
+            yield start, re.sub(r"(^|\s+)#.*$", "", "".join(parts)).strip()
+            start, parts = 0, [""]
+
+
+def pip_settings(
+    listed: list[tuple[str, str, str]], requirements: str, registry: str, found: Settings
+) -> tuple[dict[str, str], list[str]]:
+    """Turns pip's configuration into variables, and keeps option lines of requirements.txt.
+
+    pip gives [install] priority over [global], and the environment priority over both. The other
+    sections belong to other commands. Of two entries in the same section the later one counts.
     """
     merged: dict[str, tuple[int, str]] = {}
-    for line in config_list.splitlines():
-        match = re.match(r"""(\S+?)\.(\S+?)=(?:'(.*)'|"(.*)")$""", line)
-        if not match or match[1] not in ("global", "install", ":env:"):
+    for section, key, value in listed:
+        if section not in ("global", "install", ":env:"):
             continue
-        rank = ("global", "install", ":env:").index(match[1])
-        if match[2] not in merged or merged[match[2]][0] <= rank:
-            merged[match[2]] = (rank, (match[3] or match[4] or "").replace("\\n", " "))
+        rank = ("global", "install", ":env:").index(section)
+        if key not in merged or merged[key][0] <= rank:
+            merged[key] = (rank, value.replace("\n", " "))
+    if {"no-binary", "only-binary"} <= merged.keys():
+        found.doubt("no-binary together with only-binary (pip configuration): the order decides")
     env = {}
     index, extra = "https://pypi.org/simple", ""
     for key, (rank, value) in merged.items():
@@ -389,18 +487,40 @@ def pip_settings(
             found.drop(place, key)
     options = []
     place = "requirements.txt"
-    for number, line in enumerate(requirements.splitlines(), 1):
-        match = re.match(r"\s*(--?[a-z-]+)(?:[ =]+(.*?))?\s*(?:\s#.*)?$", line)
-        if not match:
+    head = "\n".join(requirements.splitlines()[:2])
+    if re.search(r"^#.*coding[:=]\s*(?!utf-?8)", head, re.M | re.I):
+        found.drop(place, "", 1)  # pip then reads the file in another encoding
+    for number, line in requirement_lines(requirements):
+        if not line:
             continue
-        flag, value = match[1], match[2] or ""
-        if flag in ("-i", "--index-url"):
+        try:
+            words = shlex.split(line)
+        except ValueError:
+            words = []
+        if not words or "${" in line:
+            found.drop(place, "", number)
+            continue
+        if not line.startswith("-"):
+            # A package. Its own options cannot change how another package is installed.
+            own = r"--(hash|config-settings|global-option)\b.*|-C.*"
+            if any(word.startswith("-") and not re.fullmatch(own, word) for word in words[1:]):
+                found.drop(place, "", number)
+            continue
+        flag, rest = words[0], words[1:]
+        if flag.startswith("--") and "=" in flag:
+            flag, _, first = flag.partition("=")
+            rest = [first, *rest]
+        if len(rest) > 1 or any(word.startswith("-") for word in rest):
+            found.drop(place, "", number)  # more than one option on a line
+            continue
+        value = "".join(rest)
+        if flag in ("-i", "--index-url") and value:
             index = value
             found.used.append(f"--index-url ({place})")
-        elif flag == "--extra-index-url":
+        elif flag == "--extra-index-url" and value:
             extra += " " + value
             found.used.append(f"--extra-index-url ({place})")
-        elif plain(flag) in _PIP and not unsafe(value):
+        elif plain(flag) in _PIP and flag.startswith("--") and not unsafe(value):
             options.append(f"{flag} {value}".strip())
             found.keep(place, flag.lstrip("-"), value or "true")
         else:

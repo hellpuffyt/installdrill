@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -56,7 +57,7 @@ class _TripwireHandler(_Quiet):
 
     def _refuse(self) -> None:
         host = self.path if self.command == "CONNECT" else urlsplit(self.path).netloc
-        self.server.hosts.append(host.rsplit("@", 1)[-1])
+        self.server.hosts.append(re.sub(r"[^\w.:\[\]-]", "?", host.rsplit("@", 1)[-1], flags=re.A))
         self.close_connection = True
         self.reply(403)
 

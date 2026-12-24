@@ -14,6 +14,7 @@ import pytest
 from conftest import COREPACK, SECRET, World, need, tree
 
 from installdrill import cli
+from installdrill.managers import Case, Manager
 from installdrill.wall import Finished, Wall, WallError
 
 PROBES = {
@@ -229,3 +230,64 @@ def test_temporary_files_are_removed(world: World, tmp_path: Path) -> None:
     world.write({"project/package.json": "{}"})
     world.drill("npm", checks=("script",))
     assert list(temporary.iterdir()) == []
+
+
+def test_linux_does_not_start_code_of_the_project(world: World) -> None:
+    """The restart in a namespace, tried on any system with a stand-in for unshare."""
+    fake = world.home / "unshare"
+    fake.write_text('#!/bin/sh\nshift 3\nexec "$@"\n')
+    fake.chmod(0o755)
+    planted = "print('PROJECT CODE RAN')\nraise SystemExit(0)\n"
+    world.write(
+        {
+            "project/yarn.lock": "",
+            "project/argparse.py": planted,
+            "project/installdrill/__init__.py": "",
+            "project/installdrill/__main__.py": planted,
+        }
+    )
+    code = (
+        "import sys\nfrom installdrill import cli, wall\n"
+        f"wall.shutil.which = lambda *_, **__: {str(fake)!r}\n"
+        "sys.platform = 'linux'\nsys.exit(cli.main([]))"
+    )
+    command = [sys.executable, "-P", "-c", code]
+    done = subprocess.run(command, cwd=world.project, capture_output=True, text=True, check=False)
+    assert "PROJECT CODE RAN" not in done.stdout
+    if sys.platform == "darwin":  # elsewhere the stand-in gives no namespace to work in
+        assert "yarn: NOT TESTED" in done.stdout
+    assert done.returncode == 2
+
+
+def test_programs_of_the_enclosing_project_never_read_the_real_home(world: World) -> None:
+    need("npm")
+    root = world.home.parent
+    evidence = root / "evidence"
+    for name in ("repo/node_modules/.bin/npm", "repo/tools/npm", "home/lib/node_modules/.bin/npm"):
+        world.write({name: f"#!/bin/sh\ntouch {quote(str(evidence))}\n"})
+        (root / name).chmod(0o755)
+        world.monkeypatch.setenv("PATH", f"{(root / name).parent}{os.pathsep}{os.environ['PATH']}")
+    world.write({"repo/package.json": "{}", "repo/a/package.json": "{}"})
+    asked: list[tuple[str, str]] = []
+
+    def ask(manager: Manager, command: list[str], case: Case) -> str:
+        asked.append((command[0], manager.drill.trusted_path))
+        return "/nonexistent"
+
+    world.monkeypatch.setattr(Manager, "ask", ask)
+    world.project = root / "repo/a"
+    world.drill("npm", checks=("fresh",))
+    assert len(asked) == 1
+    assert not [text for text in asked[0] if "repo" in text or str(root) in text]
+
+
+def test_a_version_with_control_codes_is_not_printed(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    wrapper(world, "npm", "printf '\\033]0;title\\007\\033[2J1.0\\n'")
+    world.write({"project/package.json": "{}"})
+    world.monkeypatch.setattr(cli, "enter_namespace", lambda arguments: None)
+    assert cli.main([str(world.project)]) == 2
+    printed = capsys.readouterr()
+    assert "npm: NOT TESTED" in printed.out
+    assert "\x1b" not in printed.out + printed.err and "\x07" not in printed.out

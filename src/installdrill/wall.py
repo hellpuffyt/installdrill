@@ -36,7 +36,8 @@ def enter_namespace(arguments: list[str]) -> None:
     if sys.platform != "linux":
         return
     if os.environ.pop(INSIDE, None) is None:
-        unshare = shutil.which("unshare")
+        # Not from the PATH, which may contain a directory of the project.
+        unshare = shutil.which("unshare", path="/usr/bin:/bin:/usr/sbin:/sbin:/run/current-system/sw/bin")
         if not unshare:
             raise WallError("the program 'unshare' (util-linux) was not found")
         command = [unshare, "--user", "--map-root-user", "--net", sys.executable, *arguments]

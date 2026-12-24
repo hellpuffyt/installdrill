@@ -6,7 +6,7 @@ import pytest
 from conftest import World
 
 from installdrill import cli, settings
-from installdrill.drill import telling_line
+from installdrill.drill import Result, telling_line
 from installdrill.managers import detect
 from installdrill.settings import Settings
 
@@ -46,18 +46,18 @@ def test_unknown_and_unsafe_settings_stay_out() -> None:
     found = Settings()
     text = "email=a@b.example\nsave-prefix=${HOME}\nignore-scripts=true\nnpm_token_without_equals\nregistry=https://x.example\n"
     copied = settings.npmrc(text, "here", "http://127.0.0.1:1", found)
-    assert copied == "ignore-scripts=true\n"
+    assert copied == "ignore-scripts=true\nregistry=http://127.0.0.1:1/npm-private/\n"
     assert "npm_token_without_equals" not in " ".join(found.left_out)
     assert "save-prefix (here, line 2)" in found.left_out
     assert "a credential (here, line 1)" in found.left_out
-    assert "a line that installdrill cannot read (here, line 4)" in found.doubts
+    assert "something that installdrill does not know (here, line 4)" in found.doubts
 
 
 def test_a_hidden_name_is_reported_and_only_a_known_credential_is_harmless() -> None:
     found = Settings()
     text = "//npm.acme.example/:_authToken=x\n\n_password=x\nskip-key-check=true\ncafile=/x\n"
     settings.npmrc(text, "here", "http://127.0.0.1:1", found)
-    hidden = "a setting whose name is hidden because it looks like a credential (here, line 4)"
+    hidden = "something that installdrill does not know (here, line 4)"
     assert found.left_out == [
         "a credential (here, line 1)",
         "a credential (here, line 3)",
@@ -108,8 +108,10 @@ def test_npmrc_syntax() -> None:
         "//x.example/:_authToken=abc\n[later]\nregistry=https://registry.npmjs.org/\nallow-git=none\n"
     )
     copied = settings.npmrc(text, "here", "http://127.0.0.1:1", found)
-    assert copied == 'min-release-age="7"\nignore-scripts\nbefore=2026-01-01\n'
-    assert found.npm_registry == "http://127.0.0.1:1/npm-private/"
+    assert copied == (
+        'min-release-age="7"\nignore-scripts\nbefore=2026-01-01\nregistry=http://127.0.0.1:1/npm-private/\n'
+    )
+    assert found.npm_registry
     assert found.scopes == set()
     assert "\x1b" not in "".join(found.left_out)
     assert found.doubts == ["registry (here, line 5)"]
@@ -119,8 +121,8 @@ def test_npmrc_syntax() -> None:
 def test_environment_settings_that_are_not_copied_are_named() -> None:
     found = Settings()
     npm = {"npm_config_user_agent": "x", "npm_config_tag": "next", "NPM_CONFIG_REGISTRY": "https://a.example"}
-    assert settings.npm_environment(npm, "http://127.0.0.1:1", found) == {}
-    assert found.npm_registry == "http://127.0.0.1:1/npm-private/"
+    copied = {"NPM_CONFIG_REGISTRY": "http://127.0.0.1:1/npm-private/"}
+    assert settings.npm_environment("npm", npm, "http://127.0.0.1:1", found) == copied
     assert found.doubts == ["tag (environment)"]
     found = Settings("uv")
     uv = {"UV_NO_VERIFY_HASHES": "1", "UV_CACHE_DIR": "/x", "UV_INDEX_ACME_PASSWORD": "x"}
@@ -146,7 +148,9 @@ def test_pip_priority() -> None:
     listed = "global.only-binary='one'\ninstall.only-binary='two'\n:env:.pre='1'\nglobal.cert='/x'\n"
     found = Settings("pip")
     lines = "requests==1 \\\n    --hash=sha256:00\n--pre\n-r more.txt\n"
-    env, options = settings.pip_settings(listed, lines, "http://127.0.0.1:1", found)
+    env, options = settings.pip_settings(
+        settings.pip_listed(listed, found), lines, "http://127.0.0.1:1", found
+    )
     assert found.doubts == ["-r (requirements.txt, line 4)"]
     assert env["PIP_ONLY_BINARY"] == "two"
     assert env["PIP_INDEX_URL"] == "http://127.0.0.1:1/pypi/"
@@ -158,7 +162,7 @@ def test_detection(tmp_path: Path) -> None:
     (tmp_path / "bun.lock").touch()
     (tmp_path / "Cargo.toml").touch()
     (tmp_path / "pyproject.toml").write_text("[tool.poetry]\n")
-    assert detect(tmp_path) == ([], ["yarn", "bun", "cargo"])
+    assert detect(tmp_path) == ([], ["yarn", "bun", "poetry", "cargo"])
     (tmp_path / "pyproject.toml").write_text('[project]\nname = "x"\n')
     assert detect(tmp_path) == ([], ["yarn", "bun", "cargo", "python"])
     (tmp_path / "pnpm-workspace.yaml").touch()
@@ -218,3 +222,99 @@ def test_usage_errors(
     (tmp_path / "package.json").write_text("[]")
     assert cli.main([str(tmp_path)]) == 2
     assert "unexpected AttributeError" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "token", ["npm_" + "a1B2" * 9, "ghp_" + "a1B2" * 9, "planted", "pypi-planted", "x.y", "\x1b[2J"]
+)
+def test_a_pasted_credential_is_never_printed(token: str) -> None:
+    """Wherever a name can stand. An unknown name is a doubt, and only its place is shown."""
+    url = "http://127.0.0.1:1"
+    found, theirs = Settings(), Settings()
+    settings.npmrc(f"{token}=\n{token}\n{token} = x\n@{token}:registry=${{X}}\n", "a", url, found)
+    settings.pnpm_yaml(f"{token}: x\nregistries:\n  {token}: https://x.example\n", "b", url, found)
+    settings.package_json(json.dumps({"pnpm": {token: 1}}), found, theirs)
+    settings.npm_environment("npm", {f"npm_config_{token}": "x"}, url, found)
+    uv, pip = Settings("uv"), Settings("pip")
+    settings.uv_table({token: 1, "index": [{"url": "https://x.example", token: 1}]}, "c", url, uv)
+    settings.uv_environment({f"UV_{token}": "x"}, uv)
+    settings.pip_settings([("install", token, "x")], f"--{token}\n-{token}\n-r {token}\n", url, pip)
+    for one, doubts in ((found, 7), (theirs, 1), (uv, 3), (pip, 4)):
+        assert token.lower() not in " ".join(one.left_out + one.used).lower()
+        assert len(one.doubts) == doubts, one.doubts
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "-rbase.txt",
+        "-cbase.txt",
+        "${PIPFLAGS}",
+        "requests ${PIPFLAGS}",
+        "--no-\\\nbinary :all:",
+        "--trusted-host x.example --no-binary :all:",
+        "--pre --no-binary :all:",
+        "-ihttps://pypi.acme.example/simple",
+        "--no-bin :all:",
+        "requests --no-binary :all:",
+        "--no-binary ':all:",
+        "# -*- coding: utf-16 -*-",
+        "--find-links https://x.example",
+    ],
+)
+def test_a_line_of_requirements_is_understood_or_a_doubt(line: str) -> None:
+    found = Settings("pip")
+    settings.pip_settings([], f"requests==1\n{line}\n", "http://127.0.0.1:1", found)
+    copied = [value for _, key, value in found.values if key == "nobinary"]
+    assert found.doubts or copied == [":all:"]
+
+
+def test_requirements_that_are_no_doubt() -> None:
+    found = Settings("pip")
+    text = (
+        "# --no-binary :all:\n\nrequests==1 \\\n  --hash=sha256:00 \\\n  --hash=sha256:01\n"
+        "flask>=2 ; python_version > '3.8'  # note\nx @ https://x.example/x.whl\n./local\n"
+        "-e .\n--prefer-binary\n--trusted-host=x.example\n--index-url https://pypi.org/simple\n"
+    )
+    _, options = settings.pip_settings([], text, "http://127.0.0.1:1", found)
+    assert found.doubts == []
+    assert options == ["--prefer-binary"]
+
+
+def test_pip_output_that_is_not_understood_is_a_doubt() -> None:
+    found = Settings("pip")
+    text = "global.no-binary=':all:\\nx'\nWARNING: no\ninstall.pre=\"it's\"\n"
+    entries = settings.pip_listed(text, found)
+    assert entries == [("global", "no-binary", ":all:\nx"), ("install", "pre", "it's")]
+    assert len(found.doubts) == 1
+    found = Settings("pip")
+    settings.pip_settings([*entries, ("install", "only-binary", ":all:")], "", "http://x", found)
+    assert "the order decides" in found.doubts[0]
+
+
+@pytest.mark.parametrize(
+    ("files", "expected"),
+    [
+        ({"pyproject.toml": "[tool.poetry]\n", "package.json": "{}"}, (["npm"], ["poetry"])),
+        ({"pyproject.toml": "[tool.pdm]\n", "package.json": "{}"}, (["npm"], ["pdm"])),
+        ({"package.json": '{"devEngines": {"packageManager": {"name": "pnpm"}}}'}, (["pnpm"], [])),
+        ({"package.json": '{"devEngines": {"packageManager": [{"name": "yarn"}]}}'}, ([], ["yarn"])),
+        ({"package.json": '{"pnpm": {}}'}, (["pnpm"], [])),
+    ],
+)
+def test_detection_by_declaration(
+    tmp_path: Path, files: dict[str, str], expected: tuple[list[str], list[str]]
+) -> None:
+    for name, text in files.items():
+        (tmp_path / name).write_text(text)
+    assert detect(tmp_path) == expected
+
+
+def test_a_named_check_that_does_not_apply_is_not_a_pass(world: World) -> None:
+    world.write({"project/requirements.txt": ""})
+    held = [Result("fresh", "held", ""), Result("runner", "not applicable", "")]
+    world.monkeypatch.setattr(cli.Judge, "run", lambda judge, check: held[check == "runner"])
+    world.monkeypatch.setattr(cli, "enter_namespace", lambda arguments: None)
+    arguments = [str(world.project), "--manager", "pip"]
+    assert cli.main([*arguments, "--check", "fresh"]) == 0
+    assert cli.main([*arguments, "--check", "fresh", "--check", "runner"]) == 2

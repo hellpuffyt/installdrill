@@ -8,10 +8,12 @@ Two projects were read on the day the work started, and both were updated that w
 
 - **fencegap** makes real installs from a local registry and publishes a table of commands and settings
   files. That already answers "does this command obey a cooldown?".
-- **supply-chain-hardening** sets up a host and verifies the result. Its verifier does not install
-  from a registry, by design.
+- **supply-chain-hardening** sets up a host and verifies the result, mostly by asking each tool.
 
-Neither installs under a given project's own settings and records what arrived. That is the whole claim of this
+A third one, **dependency-cooldown**, appeared on 24 December 2026, while this tool was being reviewed. It
+tests npm, pnpm, Yarn and Bun from a local registry, and checks the age of entries in a real lockfile.
+
+None of them installs under a given project's own settings and records what arrived. That is the whole claim of this
 tool. Finding ignored cooldowns and checking that settings are active are not new, and the README
 says so. fencegap has the parts to add this, so the difference may not last.
 
@@ -53,7 +55,9 @@ ends in "held" if such a setting is not known to be harmless.
 
 A line without `=` in `.npmrc` could be a token that was pasted by itself. Its text is not shown.
 
-pip merges several files in its own order, so the tool asks `pip config list` instead of finding them.
+pip merges several files in its own order, so the tool asks `pip config list` instead of finding them. It
+asks a pip that does not belong to the project, reads only the global and user files from that answer, and
+adds the `pip.conf` of the project's own environment.
 
 ## 5. The wall
 
@@ -84,7 +88,9 @@ absent, pnpm is reported as not tested. Testing another version would answer a d
 - **uvx** reads user settings but not project settings, as documented.
 - **pnpm 10.33.0** did not apply `minimumReleaseAge` from `pnpm-workspace.yaml` to `pnpm dlx`.
 
-## 7. What an independent review found
+## 7. What two independent reviews found
+
+### First review
 
 The first complete version said "held", with exit code 0, in cases where the real package manager
 let the package in. Each case was reproduced with a test that failed on the old code, and then fixed.
@@ -112,6 +118,32 @@ default registry gave a false alarm in `lookalike`; a comment after a value in `
 understood; a scope name could put control characters into the report; a closed terminal left files
 behind; the Python half of a mixed project was not mentioned; and the project's own pip could read the
 real home directory while it was asked for its settings.
+
+### Second review
+
+It found the same class of mistake again. The first fix had made a doubt of every setting that was
+*recognised* and left out. Text that was not recognised at all was still skipped, and so were files in
+other places. The rule is now the other way round: what is not positively understood is a doubt.
+
+- **Python modules of the project could run on Linux.** The restart used `python -m`, which looks for modules in
+  the current directory first. It now uses `-P`. The test simulates the restart on macOS.
+- **Settings that lead to other settings:** `userconfig`, `globalconfig` and `prefix` in `.npmrc` were in
+  the list of harmless names.
+- **requirements.txt:** `-rbase.txt`, `${VARIABLE}`, continued lines, a UTF-8 mark and UTF-16 were
+  skipped. Tests also found two options on one line, which pip accepts, and shortened option names.
+- **Workspaces and parent directories** can replace the settings of the drilled directory.
+- **pip:** the `pip.conf` of the project's environment hid the user's file, and an unrelated active
+  environment was included. pip merges `only-binary` and `no-binary` in an order that depends on the file,
+  so both together are a doubt.
+- **Registry variables:** npm 11 reads `npm_config_registry` and pnpm 11 reads `pnpm_config_registry`. Each was
+  accepted for both.
+- **A pasted token before a `=`** was printed as the name of a setting.
+- **Smaller:** Poetry and PDM tables and `devEngines` were not noticed; a named check that does not apply gave
+  exit code 0; a `node_modules/.bin` above the project was trusted to read the real home directory;
+  control characters in a version were printed.
+
+`tests/test_against_real_installs.py` is the answer to the class. It runs the real package manager in the
+same unchanged project, against the loopback registry, and compares.
 
 ## 8. Evidence that the safety tests can fail
 

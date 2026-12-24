@@ -33,9 +33,9 @@ Each promise has a test in `tests/test_safety.py`.
 
 Only settings that are named in `settings.py` are copied. Registry addresses are replaced, with any
 user name and password in them. A value that contains an address or `${VARIABLE}` is not copied. The report
-names settings that were left out, but not their values. Names that look like a credential or contain a
-server address are not shown, only that there was one and where. Unless it is one of the credential names
-in the package managers' documentation, such as `_authToken`, no check can end as "held" then. `.pnpmfile.cjs`, `.pnpmfile.mjs`, the `scripts` of your `package.json`
+names settings that were left out, but not their values. A name is shown only if it is a known setting,
+because any other text could be a pasted credential. The report then says only that there was something
+and where, and no check can end as "held". `.pnpmfile.cjs`, `.pnpmfile.mjs`, the `scripts` of your `package.json`
 and your build settings are never copied, so they do not run.
 
 **One file of the project does run:** if there is a `.venv/bin/pip` or `venv/bin/pip`, that is the pip
@@ -45,8 +45,15 @@ directory of the project, such as `node_modules/.bin`, the package managers ther
 Do not drill a project whose programs you would not start.
 
 Two commands read your real settings, inside the same sandbox but with your real home directory:
-`npm config get globalconfig` and `pip config list`. For these, programs inside the project are never
-used. Their output stays in memory.
+`npm config get globalconfig` and `pip config list`. For these, programs of the project are never
+used. These are all programs below the outermost directory that looks like part of the same project (it
+has a `.git`, a `node_modules` or a settings file, and is not your home directory), and everything in a
+`node_modules/.bin`. The output of the two commands stays in memory.
+
+On Linux the tool starts itself again in a namespace. Python is told not to look for modules in the
+current directory (`-P`), because that is the project. The same applies if you start it yourself: use the
+`installdrill` command, or `python -P -m installdrill`. Plain `python -m` loads modules from the
+current directory before this tool can do anything.
 
 ## Limits of that control
 

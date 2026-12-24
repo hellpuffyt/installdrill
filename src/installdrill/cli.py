@@ -14,7 +14,16 @@ from pathlib import Path
 from typing import Any
 
 from installdrill import __version__
-from installdrill.drill import CHECKS, GOT_THROUGH, HELD, INCONCLUSIVE, Judge, Result, telling_line
+from installdrill.drill import (
+    CHECKS,
+    GOT_THROUGH,
+    HELD,
+    INCONCLUSIVE,
+    NOT_APPLICABLE,
+    Judge,
+    Result,
+    telling_line,
+)
 from installdrill.managers import SUPPORTED, Drill, Manager, detect, find_executable
 from installdrill.registry import Registry, Tripwire
 from installdrill.wall import Wall, WallError, enter_namespace
@@ -58,8 +67,11 @@ def main(argv: list[str] | None = None) -> int:
         if signal.getsignal(number) != signal.SIG_IGN:  # as nohup sets it
             signal.signal(number, lambda received, _: sys.exit(128 + received))
     try:
-        enter_namespace(["-m", "installdrill", *argv])
-        report = drill(args.project.resolve(), args.manager, args.check or list(CHECKS), args.scope)
+        # -P: otherwise Python would first look for modules in the current directory, which is the project.
+        enter_namespace(["-P", "-m", "installdrill", *argv])
+        report = drill(
+            args.project.resolve(), args.manager, args.check or list(CHECKS), args.scope, bool(args.check)
+        )
     except (WallError, OSError, ValueError) as error:
         print(f"installdrill: {error}", file=sys.stderr)
         return 2
@@ -76,7 +88,10 @@ def main(argv: list[str] | None = None) -> int:
     return int(report["exit_code"])
 
 
-def drill(project: Path, wanted: list[str] | None, checks: list[str], scopes: list[str]) -> dict[str, Any]:
+def drill(
+    project: Path, wanted: list[str] | None, checks: list[str], scopes: list[str], named: bool = False
+) -> dict[str, Any]:
+    """`named` means that the person chose the checks. Then each has to hold, not only to be absent."""
     if not project.is_dir():
         raise ValueError(f"not a directory: {project}")
     if not all(re.fullmatch(r"@?[\w.~-]+", scope) for scope in scopes):
@@ -120,6 +135,8 @@ def drill(project: Path, wanted: list[str] | None, checks: list[str], scopes: li
     if GOT_THROUGH in verdicts:
         code = 1
     elif INCONCLUSIVE in verdicts or not_tested or outside or HELD not in verdicts:
+        code = 2
+    elif named and NOT_APPLICABLE in verdicts:
         code = 2
     else:
         code = 0
