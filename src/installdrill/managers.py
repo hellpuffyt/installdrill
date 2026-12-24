@@ -473,7 +473,10 @@ class Pip(Manager):
                 found.doubt("PIP_CONFIG_FILE (environment)")
         entries = []
         for part in parts:
-            answer = pip and self.ask([pip, "config", *filter(None, [part]), "list"], self.new_case())
+            # Without these two options pip prints warnings, and a line that is not a setting is a doubt.
+            quiet = ["--no-cache-dir", "--disable-pip-version-check"]
+            command = ["config", *filter(None, [part]), "list", *quiet]
+            answer = pip and self.ask([pip, *command], self.new_case())
             if answer is None:
                 found.drop("could not be read", "pip-configuration")
             entries += settings.pip_listed(answer or "", found)
