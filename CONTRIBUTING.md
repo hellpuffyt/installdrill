@@ -10,8 +10,16 @@ python3 -m venv .venv
 pip install -e '.[dev]'
 ```
 
-The tests for pnpm use versions 9.15.9, 10.33.0 and 11.17.0 from the Corepack cache. Fetch them with
-`corepack prepare pnpm@9.15.9` and so on. Tests for something that is absent are skipped.
+The tests for pnpm use versions 9.15.9, 10.33.0 and 11.17.0 from the Corepack cache:
+
+```sh
+corepack enable pnpm
+corepack prepare pnpm@9.15.9
+corepack prepare pnpm@10.33.0
+corepack prepare pnpm@11.17.0 --activate
+```
+
+The last command also makes 11.17.0 your default. Tests for something that is absent are skipped.
 
 ## Check your change
 

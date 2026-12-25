@@ -375,12 +375,15 @@ def test_the_auth_file_of_pnpm_11_counts(world: World, private_in: str) -> None:
 
 
 def virtual_environment(folder: Path) -> str:
-    """With the pip of the base Python, because copying pip takes long."""
+    """With the pip that is on the PATH, because copying pip takes long, and Python's own can be old."""
+    said = subprocess.run([need("pip3"), "--version"], capture_output=True, text=True, check=True).stdout
+    packages = Path(said.split(" from ")[1].rsplit(" (python", 1)[0]).parent
     base = getattr(sys, "_base_executable", sys.executable)
-    options = ["--without-pip", "--system-site-packages"]
-    subprocess.run([base, "-m", "venv", *options, str(folder)], check=True)
+    subprocess.run([base, "-m", "venv", "--without-pip", str(folder)], check=True)
     pip = folder / "bin/pip"
-    pip.write_text(f'#!/bin/sh\nexec {quote(str(folder / "bin/python"))} -m pip "$@"\n')
+    pip.write_text(
+        f'#!/bin/sh\nPYTHONPATH={quote(str(packages))} exec {quote(str(folder / "bin/python"))} -m pip "$@"\n'
+    )
     pip.chmod(0o755)
     (folder / "bin/pip3").symlink_to(pip)
     return str(pip)
