@@ -173,7 +173,7 @@ def test_a_left_out_setting_that_may_weaken_a_check_is_not_a_pass(world: World) 
     report = world.drill("npm", checks=("script",))
     check = report["managers"][0]["checks"][0]
     assert (check["verdict"], report["exit_code"]) == ("inconclusive", 2)
-    assert check["detail"].endswith("may weaken it: ignore-scripts (project .npmrc, line 1)")
+    assert check["detail"].endswith("may change the result: ignore-scripts (project .npmrc, line 1)")
 
 
 def test_minutes_that_were_meant_as_days(world: World) -> None:
