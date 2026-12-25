@@ -206,7 +206,7 @@ def test_test_packages_only_write_their_marker(world: World) -> None:
     assert tree(folder) == before
 
 
-@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGHUP])
+@pytest.mark.parametrize("number", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT])
 def test_a_terminated_drill_cleans_up(world: World, tmp_path: Path, number: int) -> None:
     need("npm")
     temporary = tmp_path / "temporary"
@@ -217,7 +217,9 @@ def test_a_terminated_drill_cleans_up(world: World, tmp_path: Path, number: int)
     with subprocess.Popen(command, env=environment, stdout=subprocess.DEVNULL) as drill:
         while drill.poll() is None and not list(temporary.glob("installdrill-*/case-*")):
             time.sleep(0.05)
-        drill.send_signal(number)
+        for _ in range(4):  # an impatient person, or a CI system that repeats it
+            drill.send_signal(number)
+            time.sleep(0.01)
     assert drill.returncode == 128 + number
     assert list(temporary.iterdir()) == []
 
@@ -291,3 +293,25 @@ def test_a_version_with_control_codes_is_not_printed(
     printed = capsys.readouterr()
     assert "npm: NOT TESTED" in printed.out
     assert "\x1b" not in printed.out + printed.err and "\x07" not in printed.out
+
+
+def test_a_child_that_stays_behind_does_not_hold_up_the_drill(tmp_path: Path) -> None:
+    started = tmp_path / "started"
+    detached = f"import os, time; os.setsid(); open({str(started)!r}, 'w'); time.sleep(20)"
+    child = f"import subprocess, sys; print('said'); subprocess.Popen([sys.executable, '-c', {detached!r}])"
+    before = time.monotonic()
+    done = Wall(tmp_path.resolve(), []).run([sys.executable, "-c", child], tmp_path, {})
+    assert (done.code, done.output) == (0, "said\n")
+    assert time.monotonic() - before < 10
+
+
+def test_a_blocked_namespace_is_not_a_result(world: World, capsys: pytest.CaptureFixture[str]) -> None:
+    """Linux: the usual answer of unshare in a container and on Ubuntu 24.04, whose exit code is 1."""
+    fake = world.home / "unshare"
+    fake.write_text("#!/bin/sh\necho 'unshare failed: Operation not permitted' >&2\nexit 1\n")
+    fake.chmod(0o755)
+    world.monkeypatch.setattr(sys, "platform", "linux")
+    world.monkeypatch.setattr("installdrill.wall.shutil.which", lambda *_, **__: str(fake))
+    world.monkeypatch.setattr(os, "execve", lambda *_: sys.exit(1))
+    assert cli.main([str(world.project)]) == 2
+    assert "Operation not permitted" in capsys.readouterr().err

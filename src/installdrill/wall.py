@@ -19,6 +19,10 @@ from pathlib import Path
 SANDBOX = "/usr/bin/sandbox-exec"
 INSIDE = "INSTALLDRILL_INSIDE_NAMESPACE"
 TIMEOUT = 60.0
+HINT = (
+    "On Ubuntu 24.04 the setting kernel.apparmor_restrict_unprivileged_userns=1 blocks it; "
+    "in a container, the container's own security profile does."
+)
 
 
 class WallError(Exception):
@@ -40,7 +44,14 @@ def enter_namespace(arguments: list[str]) -> None:
         unshare = shutil.which("unshare", path="/usr/bin:/bin:/usr/sbin:/sbin:/run/current-system/sw/bin")
         if not unshare:
             raise WallError("the program 'unshare' (util-linux) was not found")
-        command = [unshare, "--user", "--map-root-user", "--net", sys.executable, *arguments]
+        command = [unshare, "--user", "--map-root-user", "--net", sys.executable]
+        # A failure after execve would end with the exit code of unshare, 1, as if something got through.
+        tried = subprocess.run([*command, "-I", "-c", ""], capture_output=True, text=True, check=False)  # noqa: S603
+        if tried.returncode:
+            raise WallError(
+                f"this system does not allow a network namespace ({tried.stderr.strip()[-200:]}). {HINT}"
+            )
+        command += arguments
         os.execve(unshare, command, {**os.environ, INSIDE: "1"})  # noqa: S606 - no shell wanted
     import fcntl
 
@@ -88,34 +99,35 @@ class Wall:
     def run(self, command: list[str], cwd: Path, env: dict[str, str], reading: bool = False) -> Finished:
         profile = self.reading_profile if reading else self.profile
         prefix = [SANDBOX, "-p", profile] if sys.platform == "darwin" else []
-        process = subprocess.Popen(  # noqa: S603 - the command is built by this tool
-            [*prefix, *command],
-            cwd=cwd,
-            env=env,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
-        code: int | None
-        try:
-            output, _ = process.communicate(timeout=TIMEOUT)
-            code = process.returncode
-        except subprocess.TimeoutExpired:
-            _stop_group(process)
-            output, _ = process.communicate()
-            code = None
-        except BaseException:
-            _stop_group(process)
-            raise
-        return Finished(code, output.decode(errors="replace"))
+        # A file and not a pipe: a program that a child leaves behind can hold a pipe open for ever.
+        with tempfile.TemporaryFile() as said:
+            process = subprocess.Popen(  # noqa: S603 - the command is built by this tool
+                [*prefix, *command],
+                cwd=cwd,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=said,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+            code: int | None = None
+            try:
+                code = process.wait(TIMEOUT)
+            except subprocess.TimeoutExpired:
+                pass
+            finally:
+                # Also after a normal end, because children may still run.
+                _stop_group(process)
+            said.seek(0)
+            return Finished(code, said.read().decode(errors="replace"))
 
 
 def _stop_group(process: subprocess.Popen[bytes]) -> None:
     try:
         os.killpg(process.pid, signal.SIGKILL)
-    except ProcessLookupError:
+    except (ProcessLookupError, PermissionError):  # macOS says the second if only a zombie is left
         pass
+    process.wait()
 
 
 def _quote(path: Path) -> str:

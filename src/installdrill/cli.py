@@ -59,13 +59,22 @@ def parser() -> argparse.ArgumentParser:
     return p
 
 
+ENDINGS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)
+
+
+def _end(received: int, _: object) -> None:
+    """A time limit in CI, a closed terminal or Ctrl-C leaves nothing behind, also if it comes twice."""
+    for number in ENDINGS:
+        signal.signal(number, signal.SIG_IGN)
+    sys.exit(128 + received)
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     args = parser().parse_args(argv)
-    # Ends like Ctrl-C, so that a time limit in CI or a closed terminal leaves nothing behind.
-    for number in (signal.SIGTERM, signal.SIGHUP):
+    for number in ENDINGS:
         if signal.getsignal(number) != signal.SIG_IGN:  # as nohup sets it
-            signal.signal(number, lambda received, _: sys.exit(128 + received))
+            signal.signal(number, _end)
     try:
         # -P: otherwise Python would first look for modules in the current directory, which is the project.
         enter_namespace(["-P", "-m", "installdrill", *argv])
@@ -75,8 +84,6 @@ def main(argv: list[str] | None = None) -> int:
     except (WallError, OSError, ValueError) as error:
         print(f"installdrill: {error}", file=sys.stderr)
         return 2
-    except KeyboardInterrupt:
-        return 130
     except Exception as error:  # a crash would end with 1, which means "something got through"
         print(f"installdrill: unexpected {type(error).__name__}: {error}", file=sys.stderr)
         return 2
