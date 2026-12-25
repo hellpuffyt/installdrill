@@ -46,6 +46,7 @@ class Observation:
     code: int | None
     said: str
     downloaded: bool
+    private: bool  # the private registry was asked
     outside: list[str]
 
     @property
@@ -73,9 +74,9 @@ class Judge:
     def run(self, check: str) -> Result:
         result: Result = getattr(self, f"_{check}")()
         doubts = self.manager.found.doubts
-        if result.verdict == HELD and doubts:
+        if result.verdict in (HELD, GOT_THROUGH) and doubts:
             result.verdict = INCONCLUSIVE
-            result.detail += f"; but these settings were left out and may weaken it: {', '.join(doubts)}"
+            result.detail += f"; but these were left out and may change the result: {', '.join(doubts)}"
         return result
 
     # Trying ---------------------------------------------------------------------------------------
@@ -88,6 +89,7 @@ class Judge:
         look_for: str = "",
         tampered: bool = False,
         locked: str = "",
+        timeless: bool = False,
     ) -> Observation:
         """One install in a new directory, followed by a look at what is there."""
         manager, registry, tripwire = self.manager, self.registry, self.manager.drill.tripwire
@@ -102,10 +104,10 @@ class Judge:
                 case.write({f"project/{manager.lockfile}": self.lock(package, version)})
         else:
             case.write(manager.project_files(package if manager.name == "pip" else None, own))
-        registry.tampered = tampered
+        registry.tampered, registry.timeless = tampered, timeless
         start = len(registry.requests)
         done = manager.run(manager.command(action, package), case, own)
-        registry.tampered = False
+        registry.tampered = registry.timeless = False
         asked = [request.partition("\n")[0] for request in registry.requests[start:]]
         seen = Observation(
             version=manager.arrived(case, look_for or package),
@@ -114,6 +116,7 @@ class Judge:
             code=done.code,
             said=telling_line(done.output, case.root, manager.drill.home),
             downloaded=any(CONTROL in line and (".tgz" in line or ".whl" in line) for line in asked),
+            private=any("/npm-private/" in line for line in asked),
             outside=sorted(set(tripwire.hosts[before:])),
         )
         shutil.rmtree(case.root, ignore_errors=True)
@@ -162,12 +165,8 @@ class Judge:
         verb = "ran" if action == RUN else "installed"
         limit = self.window.days if self.window else None
         if version:
-            published = next(r.published for r in self.registry.packages[FRESH] if r.version == version)
-            age = self.manager.drill.now - published
-            text = f"{verb} version {version}, published {_words(age)} ago"
-            # An hour-old package is never "held", even if the settings ask for a few minutes only.
-            recent = age < timedelta(hours=1, minutes=1)
-            if version == self.newest or recent or (limit and age < timedelta(days=limit)):
+            text = f"{verb} version {version}, published {_words(self._age(version))} ago"
+            if self._too_young(version):
                 if action == RUN or seen.code == 0:
                     return result(GOT_THROUGH, text, seen.outside)
                 text = f"the command failed, but left version {version} on disk; {seen.why}"
@@ -185,7 +184,26 @@ class Judge:
         free = self.attempt(action, package, own=False, look_for=FRESH)
         if (free.ran if action == RUN else free.version) != self.newest:
             return result(INCONCLUSIVE, f"the test did not work without your settings either; {free.why}")
+        if seen.private:
+            blind = self.attempt(action, package, look_for=FRESH, locked=locked, timeless=True)
+            arrived = blind.ran if action == RUN else blind.version
+            if arrived and self._too_young(arrived) and (action == RUN or blind.code == 0):
+                text += (
+                    f", but only if your private registry sends publish times. Without them, {arrived}"
+                    f", published {_words(self._age(arrived))} ago, arrives"
+                )
+                return result(INCONCLUSIVE, text)
         return result(HELD, text)
+
+    def _age(self, version: str) -> timedelta:
+        published = next(r.published for r in self.registry.packages[FRESH] if r.version == version)
+        return self.manager.drill.now - published
+
+    def _too_young(self, version: str) -> bool:
+        limit = self.window.days if self.window else None
+        # An hour-old package is never "held", even if the settings ask for a few minutes only.
+        recent = self._age(version) < timedelta(hours=1, minutes=1)
+        return version == self.newest or recent or bool(limit and self._age(version) < timedelta(days=limit))
 
     def _fresh(self) -> Result:
         return self._age_check("fresh", INSTALL, FRESH)

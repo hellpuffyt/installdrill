@@ -9,7 +9,7 @@ import json
 import os
 import subprocess
 import sys
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from shlex import quote
 
@@ -24,6 +24,9 @@ GOOD = "min-release-age=7\nignore-scripts=true\n"
 PIP_GOOD = {"home/.config/pip/pip.conf": "[install]\nuploaded-prior-to = P7D\nonly-binary = :all:\n"}
 UV_GOOD = 'exclude-newer = "7 days"\nno-build = true\n'
 PROJECT = '[project]\nname = "x"\nversion = "1.0.0"\nrequires-python = ">=3.8"\n'
+NPM_PRIVATE = "registry=https://npm.acme.example/\n"
+PYPI_PRIVATE = 'index-url = "https://pypi.acme.example/simple"\n'
+PIP_PRIVATE = PIP_GOOD["home/.config/pip/pip.conf"] + "index-url = https://pypi.acme.example/simple\n"
 MANIFEST = json.dumps({"name": "x", "version": "1.0.0"})
 ROOT = json.dumps({"name": "root", "private": True, "workspaces": ["project"]})
 SOURCE = "--no-binary :all:\n"
@@ -33,6 +36,8 @@ PNPM_OFF = "packages: ['project']\nminimumReleaseAge: 0\ndangerouslyAllowAllBuil
 def pnpm(version: str) -> str:
     return json.dumps({"name": "x", "version": "1.0.0", "packageManager": f"pnpm@{version}"})
 
+
+RECENT = (datetime.now() - timedelta(days=3)).date()
 
 Case = tuple[str, dict[str, str], dict[str, str]]
 
@@ -104,12 +109,69 @@ GETS_THROUGH: dict[str, Case] = {
         },
         {},
     ),
+    "uv-one-wrong-value": (
+        "uv",
+        {"project/pyproject.toml": PROJECT + "[tool.uv]\nlink-mode = 3\n" + UV_GOOD},
+        {},
+    ),
+    "uv-date-without-quotes": (
+        "uv",
+        {"project/pyproject.toml": PROJECT + "[tool.uv]\nno-build = true\nexclude-newer = 2026-12-01\n"},
+        {},
+    ),
+    "pnpm-10-package-yaml": (
+        "pnpm",
+        {
+            "project/package.yaml": "name: x\nversion: 1.0.0\npnpm:\n  neverBuiltDependencies: []\n",
+            "project/pnpm-workspace.yaml": "minimumReleaseAge: 10080\n",
+            # Corepack does not look for a version in package.yaml.
+            "home/bin/pnpm": '#!/bin/sh\nexec corepack pnpm@10.33.0 "$@"\n',
+        },
+        {"PATH": f"@/home/bin{os.pathsep}{os.environ['PATH']}"},
+    ),
     "uv-parent": (
         "uv",
         {
             "uv.toml": 'exclude-newer = "2099-01-01T00:00:00Z"\nno-build = false\n',
             "project/pyproject.toml": PROJECT,
             "home/.config/uv/uv.toml": UV_GOOD,
+        },
+        {},
+    ),
+}
+# The protection is in a place that the drill leaves out, so "got through" would be wrong.
+LEFT_OUT: dict[str, Case] = {
+    "npm-workspace-root": (
+        "npm",
+        {"package.json": ROOT, ".npmrc": GOOD, "project/package.json": MANIFEST},
+        {},
+    ),
+    "npm-userconfig-good": (
+        "npm",
+        {
+            "project/package.json": MANIFEST,
+            "project/.npmrc": "userconfig=./ci.npmrc\n",
+            "project/ci.npmrc": GOOD,
+        },
+        {},
+    ),
+    "uv-workspace-root": (
+        "uv",
+        {
+            "pyproject.toml": PROJECT.replace('"x"', '"root"')
+            + "[tool.uv]\n"
+            + UV_GOOD
+            + '[tool.uv.workspace]\nmembers = ["project"]\n',
+            "project/pyproject.toml": PROJECT,
+        },
+        {},
+    ),
+    "pip-r": (
+        "pip",
+        {
+            "home/.config/pip/pip.conf": "[install]\nuploaded-prior-to = P7D\n",
+            "project/requirements.txt": "-r base.txt\n",
+            "project/base.txt": "--only-binary :all:\n",
         },
         {},
     ),
@@ -141,6 +203,21 @@ HOLDS: dict[str, Case] = {
         {"project/requirements.txt": "# a comment\n\n--prefer-binary  # note\n"},
         {},
     ),
+    "npm-prefix-variable": (
+        "npm",
+        {"project/package.json": MANIFEST, "home/pre/etc/npmrc": GOOD},
+        {"PREFIX": "@/home/pre"},
+    ),
+    "npm-same-setting-twice": (
+        "npm",
+        {"project/package.json": MANIFEST, "project/.npmrc": "min-release-age=30\n" + GOOD},
+        {},
+    ),
+    "uv-date": (
+        "uv",
+        {"project/pyproject.toml": PROJECT + f'[tool.uv]\nno-build = true\nexclude-newer = "{RECENT}"\n'},
+        {},
+    ),
     "uv-unrelated-parent": (
         "uv",
         {"pyproject.toml": PROJECT, "project/pyproject.toml": PROJECT + "[tool.uv]\n" + UV_GOOD},
@@ -152,7 +229,7 @@ HOLDS: dict[str, Case] = {
 def prepare(world: World, case: Case) -> str:
     manager, files, environ = case
     if manager == "pnpm":
-        need_pnpm(json.loads(files["project/package.json"])["packageManager"].partition("@")[2])
+        need_pnpm("11.17.0" if '"pnpm@11' in str(files) else "10.33.0")
     need("pip3" if manager == "pip" else manager)
     root = str(world.home.parent)
     for name, text in files.items():
@@ -161,19 +238,22 @@ def prepare(world: World, case: Case) -> str:
         else:
             world.write({name: text.replace("@/", root + "/")})
     if manager == "pip":
-        world.write(PIP_GOOD)
+        world.write(PIP_GOOD | {name: text for name, text in files.items() if name.startswith("home/")})
+    for program in (world.home / "bin").glob("*"):
+        program.chmod(0o755)
     for name, value in environ.items():
-        world.monkeypatch.setenv(name, value.replace("@", root))
+        world.monkeypatch.setenv(name, value.replace("@/", root + "/"))
     return manager
 
 
-def real_install(world: World, manager: str, pip: str = "pip3") -> bool:
+def real_install(world: World, manager: str, pip: str = "pip3", timeless: bool = False) -> bool:
     """Whether the hour-old package arrives, or code runs during the install."""
     root = world.home.parent
     markers = root / "markers"
     markers.mkdir()
     registry, tripwire = Registry(markers), Tripwire()
     registry.packages = canary.releases(datetime.now(UTC), 7.0)
+    registry.timeless = timeless
     environ = dict(os.environ) | {
         "TMPDIR": str(markers),
         "XDG_CACHE_HOME": str(root / "cache"),
@@ -224,6 +304,74 @@ def test_held_if_a_real_install_holds(world: World, name: str) -> None:
     report = world.drill(manager, checks=("fresh", "script"))
     assert not real_install(world, manager)
     assert report["exit_code"] == 0, cli.as_text(report)
+
+
+@pytest.mark.parametrize("name", LEFT_OUT)
+def test_no_blame_if_a_real_install_holds(world: World, name: str) -> None:
+    manager = prepare(world, LEFT_OUT[name])
+    report = world.drill(manager, checks=("fresh", "script"))
+    assert not real_install(world, manager)
+    assert report["exit_code"] == 2, cli.as_text(report)
+
+
+@pytest.mark.parametrize(
+    ("manager", "files", "arrives"),
+    [
+        ("npm", {"project/package.json": MANIFEST, "project/.npmrc": NPM_PRIVATE + GOOD}, True),
+        ("pnpm", {"project/package.json": pnpm("11.17.0"), "project/.npmrc": NPM_PRIVATE}, True),
+        (
+            "pnpm",
+            {
+                "project/package.json": pnpm("10.33.0"),
+                "project/.npmrc": NPM_PRIVATE + "minimum-release-age=10080\n",
+            },
+            False,
+        ),
+        ("uv", {"project/pyproject.toml": PROJECT + "[tool.uv]\n" + PYPI_PRIVATE + UV_GOOD}, False),
+        (
+            "pip",
+            {"project/requirements.txt": "", "home/.config/pip/pip.conf": PIP_PRIVATE},
+            False,
+        ),
+    ],
+    ids=["npm", "pnpm-11", "pnpm-10", "uv", "pip"],
+)
+def test_a_private_registry_without_publish_times(
+    world: World, manager: str, files: dict[str, str], arrives: bool
+) -> None:
+    """npm and pnpm 11 let a package in whose age they do not know. The others refuse it."""
+    prepare(world, (manager, files, {}))
+    report = world.drill(manager, checks=("fresh",))
+    assert real_install(world, manager, timeless=True) == arrives
+    assert report["exit_code"] == (2 if arrives else 0), cli.as_text(report)
+    assert ("sends publish times" in cli.as_text(report, 999)) == arrives
+
+
+@pytest.mark.parametrize("private_in", ["auth.ini", "user"])
+def test_the_auth_file_of_pnpm_11_counts(world: World, private_in: str) -> None:
+    need("npm")
+    need_pnpm("11.17.0")
+    private, public = (
+        "@acme:registry=https://npm.acme.example/\n",
+        "@acme:registry=https://registry.npmjs.org/\n",
+    )
+    world.monkeypatch.setenv("XDG_CONFIG_HOME", str(world.home / ".config"))
+    world.write(
+        {
+            "project/package.json": pnpm("11.17.0"),
+            "home/.config/pnpm/auth.ini": private if private_in == "auth.ini" else public,
+            "home/.npmrc": public if private_in == "auth.ini" else private,
+        }
+    )
+    report = world.drill("pnpm", checks=("lookalike",))
+    asked = Wall(world.home.parent, []).run(
+        ["pnpm", "config", "get", "@acme:registry"],
+        world.project,
+        dict(os.environ) | {"COREPACK_ENABLE_NETWORK": "0"},
+        reading=True,
+    )
+    assert ("npm.acme.example" in asked.output) == (private_in == "auth.ini"), asked.output
+    assert report["exit_code"] == (0 if private_in == "auth.ini" else 1), cli.as_text(report)
 
 
 def virtual_environment(folder: Path) -> str:

@@ -1,4 +1,5 @@
 import json
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -141,7 +142,7 @@ def test_the_cooldown_is_shown_in_its_own_unit() -> None:
     assert shown("pnpm", "minimumReleaseAge", "7") == "7 minutes"
     assert shown("pnpm", "minimumReleaseAge", "10080") == "10080 minutes (7 days)"
     assert shown("uv", "exclude-newer", "1 week") == "1 week"
-    assert shown("uv", "exclude-newer", "2026-01-01") == "30 days (2026-01-01)"
+    assert shown("npm", "before", "2026-01-01") == "30 days (2026-01-01)"
 
 
 def test_pip_priority() -> None:
@@ -327,3 +328,45 @@ def test_a_comment_ends_only_where_the_package_managers_end_it(mark: str) -> Non
     settings.pnpm_yaml(f"# note{mark}ignoreScripts: true\n", "a", "http://x", found)
     settings.npmrc(f"# note{mark}ignore-scripts=true\n", "b", "http://x", found)
     assert found.values == []
+
+
+@pytest.mark.parametrize("zone", ["Asia/Kathmandu", "America/New_York", "UTC"])
+def test_a_date_without_a_time(monkeypatch: pytest.MonkeyPatch, zone: str) -> None:
+    """As measured: npm starts the day in UTC, pip in local time, and uv includes the local day."""
+    monkeypatch.setenv("TZ", zone)
+    time.tzset()
+    try:
+        now = datetime(2026, 12, 24, 12).astimezone()
+        ahead = now.utcoffset().total_seconds() / 86400  # type: ignore[union-attr]
+        for manager, key, days in (
+            ("npm", "before", 3.5 - ahead),
+            ("pip", "uploadedpriorto", 3.5),
+            ("uv", "excludenewer", 2.5),
+        ):
+            window = settings.window(manager, [("x", key, "2026-12-21")], now)
+            assert window and window.days == pytest.approx(days)
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+
+
+def test_the_last_of_the_same_setting_counts() -> None:
+    found = Settings()
+    settings.npmrc("min-release-age=30\nmin-release-age=1\n", "a", "http://x", found)
+    window = settings.window("npm", found.values, datetime.now(UTC))
+    assert window and window.days == 1
+
+
+def test_a_scope_that_is_meant_to_be_public_is_not_a_lookalike() -> None:
+    found = Settings()
+    public, private = "https://registry.npmjs.org/", "https://npm.acme.example/"
+    settings.npmrc(f"@types:registry={public}\n@acme:registry={private}\n", "a", "http://x", found)
+    text = f"registries:\n  '@babel': {public}\n  '@other': {private}\n"
+    settings.pnpm_yaml(text, "b", "http://x", found)
+    assert found.scopes == {"@acme", "@other"}
+
+
+def test_a_line_of_a_yaml_file_can_be_found() -> None:
+    found = Settings()
+    settings.pnpm_yaml("---\n# note\n\n  packages: []\n  zzz: 1\n  tag: x\n", "a", "http://x", found)
+    assert found.doubts == ["something that installdrill does not know (a, line 5)", "tag (a, line 6)"]

@@ -31,7 +31,7 @@ class World:
         self.outputs: list[str] = []
         self.secrets_on_disk: list[str] = []
         for name in list(os.environ):
-            if name.upper().startswith(("NPM_CONFIG_", "PNPM_", "UV_", "PIP_", "XDG_")):
+            if name.upper().startswith(("NPM_CONFIG_", "PNPM_", "UV_", "PIP_", "XDG_", "PREFIX")):
                 monkeypatch.delenv(name)
         monkeypatch.setenv("HOME", str(self.home))
         monkeypatch.setenv("COREPACK_HOME", COREPACK)

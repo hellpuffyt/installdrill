@@ -75,6 +75,7 @@ class Registry(_Server):
         self.markers = markers
         self.packages: dict[str, list[Release]] = {}
         self.tampered = False
+        self.timeless = False  # like a private registry that leaves out when a version was published
         self.requests: list[str] = []  # "GET /path" and the headers; kept in memory only
         super().__init__(_RegistryHandler)
 
@@ -121,7 +122,7 @@ class Registry(_Server):
             "dist-tags": {"latest": newest},
             "versions": versions,
         }
-        if not short:  # as on the public registry, the short form has no publish times
+        if not short and not self.timeless:  # as on the public registry, the short form has no publish times
             document["time"] = {"created": times[found[0].version], "modified": times[newest], **times}
         return document
 
@@ -134,15 +135,15 @@ class Registry(_Server):
             data = self.file(name, release, npm=False)
             suffix = ".tar.gz" if release.script else "-py3-none-any.whl"
             filename = f"{name.replace('-', '_')}-{release.version}{suffix}"
-            files.append(
-                {
-                    "filename": filename,
-                    "url": f"{self.url}/{root}/files/{name}/{release.version}/{filename}",
-                    "hashes": {"sha256": hashlib.sha256(data).hexdigest()},
-                    "size": len(data),
-                    "upload-time": release.published.strftime("%Y-%m-%dT%H:%M:%S.000000Z"),
-                }
-            )
+            entry: dict[str, object] = {
+                "filename": filename,
+                "url": f"{self.url}/{root}/files/{name}/{release.version}/{filename}",
+                "hashes": {"sha256": hashlib.sha256(data).hexdigest()},
+                "size": len(data),
+            }
+            if not self.timeless:
+                entry["upload-time"] = release.published.strftime("%Y-%m-%dT%H:%M:%S.000000Z")
+            files.append(entry)
         return {
             "meta": {"api-version": "1.1"},
             "name": name,

@@ -19,8 +19,13 @@ from installdrill.registry import Registry, Tripwire
 from installdrill.settings import Settings, Window
 from installdrill.wall import Finished, Wall
 
+# Variables that decide where npm, pip and uv look for their settings files.
+ASKED_WITH = ("XDG_CONFIG_HOME", "XDG_CONFIG_DIRS", "XDG_DATA_HOME", "PREFIX", "DESTDIR")
 INSTALL, FROZEN, RUN = "install", "frozen", "run"
-SETTINGS_FILES = ("package.json", ".npmrc", "pnpm-workspace.yaml", "uv.toml", "pyproject.toml")
+MANIFESTS = ("package.json", "package.yaml", "package.json5")  # only pnpm reads the last two
+WORKSPACES = ("pnpm-workspace.yaml", "pnpm-workspace.yml", "pnpm-workspaces.yaml", "pnpm-workspaces.yml")
+SETTINGS_FILES = (*MANIFESTS, *WORKSPACES, ".npmrc", "uv.toml", "pyproject.toml")
+PNPMFILES = (".pnpmfile.cjs", ".pnpmfile.mjs", "pnpmfile.cjs", "pnpmfile.mjs")
 
 
 @dataclass
@@ -173,18 +178,19 @@ class Manager:
         found = (shutil.which(name, path=self.drill.trusted_path or "/nonexistent") for name in names)
         return next((program for program in found if program), None)
 
-    def ask(self, command: list[str], case: Case) -> str | None:
+    def ask(self, command: list[str], case: Case, folder: Path | None = None) -> str | None:
         """Asks a package manager about its real settings. The answer stays in this process.
 
-        It can read the real home directory, so it must be a `trusted` program.
+        It runs in `folder`, or in an empty project. It can read the real home directory, so it must
+        be a `trusted` program.
         """
         real = self.drill.environ
-        env = {k: v for k, v in real.items() if k.upper().startswith(("PIP_", "NPM_CONFIG_"))}
+        env = {k: v for k, v in real.items() if k.upper().startswith(("PIP_", "NPM_CONFIG_", "UV_"))}
         env |= {"PATH": self.drill.trusted_path, "HOME": str(self.drill.home)}
-        env |= {k: real[k] for k in ("XDG_CONFIG_HOME", "XDG_DATA_HOME") if k in real}
+        env |= {k: real[k] for k in ASKED_WITH if k in real}
         env |= {"npm_config_cache": str(case.root / "tmp"), "npm_config_update_notifier": "false"}
         env |= {"PYTHONDONTWRITEBYTECODE": "1", "TMPDIR": str(case.root / "tmp")}
-        done = self.drill.wall.run(command, case.project, env, reading=True)
+        done = self.drill.wall.run(command, folder or case.project, env, reading=True)
         return done.output if done.code == 0 else None
 
     def start(self) -> Finished:
@@ -236,21 +242,37 @@ class Node(Manager):
         self.files["project/.npmrc"] = npmrc(project / ".npmrc", "project .npmrc")
         if (pnpm / "config.yaml").exists():
             self.files["home/.config/pnpm/config.yaml"] = yaml(pnpm / "config.yaml", "pnpm config.yaml")
-        if (pnpm / "rc").exists():
-            self.files["home/.config/pnpm/rc"] = npmrc(pnpm / "rc", "pnpm rc", theirs)
-        user = Path(given) if given else drill.home / ".npmrc"
+        for name in ("rc", "auth.ini"):  # up to version 10, and from version 11 on
+            if (pnpm / name).exists():
+                self.files[f"home/.config/pnpm/{name}"] = npmrc(pnpm / name, f"pnpm {name}", theirs)
+        user = drill.home / ".npmrc"
+        if given:
+            user = drill.home / given[2:] if given.startswith("~/") else project / given
         self.files["home/.npmrc"] = npmrc(user, "user .npmrc")
         had = len(found.used)
         everywhere = npmrc(global_file, "global npmrc")
         self.files["home/global-npmrc"] = everywhere
         if self.name == "pnpm":
-            for name in (".pnpmfile.cjs", ".pnpmfile.mjs", "pnpmfile.cjs", "pnpmfile.mjs"):
+            for name in (*MANIFESTS[1:], *WORKSPACES[1:], *PNPMFILES):
                 if (project / name).exists():
-                    found.drop("project", name.lstrip("."))
+                    found.doubt(f"{name.lstrip('.')} (project)")
+            for name in PNPMFILES[:2]:
+                if (drill.home / name).exists():
+                    found.doubt(f"{name.lstrip('.')} (home directory)")
+            # Whether pnpm reads the next ones depends on its version.
+            if "registry=" in re.sub(r"(?m)^@.*$", "", self.files.get("home/.config/pnpm/rc", "")):
+                found.doubt("registry (pnpm rc)")
+            node = shutil.which("node", path=drill.trusted_path or "/nonexistent")
+            beside = Path(node).resolve().parents[1] / "etc/npmrc" if node else global_file
+            if beside.exists() and beside.resolve() != global_file.resolve():
+                found.doubt("another global npmrc, beside node")
+            for name in ("COREPACK_ENABLE_PROJECT_SPEC", "COREPACK_ENABLE_STRICT", "COREPACK_ENV_FILE"):
+                if name in drill.environ:
+                    found.doubt(f"{name} (environment)")
             # Whether pnpm reads these two depends on its version.
             if len(found.used) > had:
                 found.doubt("the settings in the global npmrc")
-            if given and Path(given).resolve() != (drill.home / ".npmrc").resolve():
+            if given and user.resolve() != (drill.home / ".npmrc").resolve():
                 found.doubt("npm_config_userconfig (environment)")
         else:
             found.values += theirs.values
@@ -274,16 +296,21 @@ class Node(Manager):
         """Doubts the result if a directory above makes the package manager use other settings.
 
         npm and pnpm look for the root of a workspace. Without a package.json they use the next
-        directory above that has one, or that has a node_modules.
+        directory above that has one, or that has a node_modules. Without a packageManager of its own,
+        the version of pnpm can come from a package.json above.
         """
         project = self.drill.project
         alone = (project / "package.json").exists() or (project / "node_modules").is_dir()
         for above, folder in enumerate(project.parents, 1):
             manifest = folder / "package.json"
             names = []
-            if self.name == "pnpm" and (folder / "pnpm-workspace.yaml").exists():
-                names.append("pnpm-workspace.yaml")
-            if manifest.exists() and (not alone or b"workspaces" in manifest.read_bytes()):
+            text = manifest.read_bytes() if manifest.exists() else b""
+            versioned = (
+                self.name == "pnpm" and "packageManager" not in self.base and b"packageManager" in text
+            )
+            if self.name == "pnpm":
+                names += [name for name in (*WORKSPACES, *MANIFESTS[1:]) if (folder / name).exists()]
+            if text and (not alone or b"workspaces" in text or versioned):
                 names.append("package.json")
             if not alone and (folder / "node_modules").is_dir():
                 names.append("node_modules")
@@ -368,6 +395,11 @@ class Uv(Manager):
         self.env = settings.uv_environment(drill.environ, found)
         project = drill.project
         config = Path(drill.environ.get("XDG_CONFIG_HOME") or drill.home / ".config")
+        # One value of a wrong type is enough for uv to ignore a whole [tool.uv] table, with a warning.
+        uv = self.trusted("uv")
+        answer = uv and self.ask([uv, "cache", "dir"], self.new_case(), project)
+        if not answer or "ailed to parse" in answer:
+            found.doubt("settings that uv itself could not read")
         stand_in = f'[[index]]\nurl = "{registry}/pypi/"\ndefault = true\n'
         self.open_files = {"home/system/uv/uv.toml": stand_in}
         only = drill.environ.get("UV_CONFIG_FILE")
@@ -376,7 +408,7 @@ class Uv(Manager):
             self.files = dict(self.open_files)
             found.used.append(f"{'UV_CONFIG_FILE' if only else 'UV_NO_CONFIG'} (environment)")
             if only:
-                table = settings.uv_file(Path(only).read_text(), False)
+                table = settings.uv_file((project / only).read_text(), False)
                 text = settings.uv_table(table, "UV_CONFIG_FILE", registry, found)
                 self.files["home/.config/uv/uv.toml"] = text.replace("[[INDEX]]", "[[index]]")
             found.public_index = found.public_index or not found.default_index
@@ -404,7 +436,7 @@ class Uv(Manager):
         user = settings.uv_file(self.text(config / "uv/uv.toml", "user uv.toml"), False)
         user_text = settings.uv_table(user, "user uv.toml", registry, found)
         system_file = Path("/etc/uv/uv.toml")
-        for name in drill.environ.get("XDG_CONFIG_DIRS", "").split(":"):
+        for name in (drill.environ.get("XDG_CONFIG_DIRS") or "/etc/xdg").split(":"):
             if name and (Path(name) / "uv/uv.toml").exists():
                 system_file = Path(name) / "uv/uv.toml"
                 break
@@ -469,8 +501,8 @@ class Pip(Manager):
         else:
             parts = ["--global", "--user"]
             own = self.text(Path(self.executable).parent.parent / "pip.conf", "pip.conf of the environment")
-            if chosen:
-                found.doubt("PIP_CONFIG_FILE (environment)")
+        if chosen and chosen != os.devnull and (pip != self.executable or not Path(chosen).is_absolute()):
+            found.doubt("PIP_CONFIG_FILE (environment)")
         entries = []
         for part in parts:
             # Without these two options pip prints warnings, and a line that is not a setting is a doubt.
@@ -542,7 +574,7 @@ def detect(project: Path) -> tuple[list[str], list[str]]:
         "bundler": has("Gemfile"),
         "composer": has("composer.json"),
     }
-    pnpm = has("pnpm-lock.yaml", "pnpm-workspace.yaml") or "pnpm" in manifest or "pnpm" in declared
+    pnpm = has("pnpm-lock.yaml", *WORKSPACES, *MANIFESTS[1:]) or "pnpm" in manifest or "pnpm" in declared
     other_node = pnpm or others["yarn"] or others["bun"]
     signs = {
         "npm": has("package-lock.json", "npm-shrinkwrap.json")

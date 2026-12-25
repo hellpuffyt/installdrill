@@ -13,9 +13,9 @@ import re
 import shlex
 import textwrap
 import tomllib
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -143,6 +143,8 @@ class Settings:
 
     def keep(self, place: str, key: str, value: Any) -> None:
         self.used.append(f"{key} ({place})")
+        # Of the same setting twice in one place, the last one counts.
+        self.values = [entry for entry in self.values if entry[:2] != (place, plain(key))]
         self.values.append((place, plain(key), value))
 
     def drop(self, place: str, key: str, line: int = 0) -> None:
@@ -206,7 +208,8 @@ def npmrc(text: str, place: str, registry: str, found: Settings) -> str:
                 found.drop(place, "registry", number)
             elif scope:
                 lines.append(f"{key}={_npm_root(value, registry)}")
-                found.scopes.add(scope[1])
+                if not _public(value):  # otherwise the scope is meant to come from there
+                    found.scopes.add(scope[1])
                 found.used.append(f"registry of one scope ({place})")
             else:
                 lines.append(f"registry={_npm_root(value, registry)}")
@@ -228,9 +231,12 @@ def _uncommented(text: str) -> str:
     return re.split(r"(?<!\\)[;#]", text)[0].strip()
 
 
+def _public(url: str) -> bool:
+    return urlsplit(url.strip("\"'")).hostname in PUBLIC_HOSTS
+
+
 def _npm_root(url: str, registry: str) -> str:
-    public = urlsplit(url.strip("\"'")).hostname in PUBLIC_HOSTS
-    return f"{registry}/{'npm' if public else 'npm-private'}/"
+    return f"{registry}/{'npm' if _public(url) else 'npm-private'}/"
 
 
 def pnpm_yaml(text: str, place: str, registry: str, found: Settings) -> str:
@@ -239,40 +245,43 @@ def pnpm_yaml(text: str, place: str, registry: str, found: Settings) -> str:
     shortcut: splits blocks at the lines with the least indentation; anything else, such as flow
     style, is reported as unreadable. Use a YAML parser if that turns out to matter.
     """
-    blocks: list[tuple[str, list[str]]] = []
+    blocks: list[tuple[int, str, list[str]]] = []
     content = [
-        line for line in re.split(LINE_END, text) if line.strip() and not line.lstrip().startswith("#")
+        (number, line)
+        for number, line in enumerate(re.split(LINE_END, text), 1)
+        if line.strip() and not line.lstrip().startswith("#")
     ]
-    if content and content[0].rstrip() == "---":
+    if content and content[0][1].rstrip() == "---":
         del content[0]
-    for line in filter(None, textwrap.dedent("\n".join(content)).split("\n")):
+    dedented = textwrap.dedent("\n".join(line for _, line in content)).split("\n")
+    for (number, _), line in zip(content, dedented, strict=False):
         top = re.match(r"""["']?([A-Za-z][\w.-]*)["']?\s*:(?:\s|$)""", line)
         if top:
-            blocks.append((top[1], [line]))
+            blocks.append((number, top[1], [line]))
         elif blocks and line[0] in " \t-]}":
-            blocks[-1][1].append(line)
+            blocks[-1][2].append(line)
         else:
-            found.drop(place, "")
+            found.drop(place, "", number)
     out: list[str] = []
-    for key, lines in blocks:
+    for number, key, lines in blocks:
         block = "\n".join(lines)
         if key == "packages":
             out.append("packages: ['.']")
         elif key == "registries":
             out.append("registries:")
             if lines[0].partition(":")[2].partition(" #")[0].strip():
-                found.drop(place, key)  # on one line
+                found.drop(place, key, number)  # on one line
             for line in lines[1:]:
                 entry = re.fullmatch(
                     r"""\s+(["']?)(default|@[\w.-]+)\1\s*:\s+(["']?)(https?://[^\s"'$]+)\3(?:\s+#.*)?""", line
                 )
                 if not entry:
-                    found.drop(place, key)
+                    found.drop(place, key, number)
                     continue
                 out.append(f"  '{entry[2]}': {_npm_root(entry[4], registry)}")
                 if entry[2] == "default":
                     found.npm_registry = True
-                else:
+                elif not _public(entry[4]):
                     found.scopes.add(entry[2])
             found.used.append(f"registries ({place})")
         elif plain(key) in _NPM and not unsafe(block):
@@ -280,7 +289,7 @@ def pnpm_yaml(text: str, place: str, registry: str, found: Settings) -> str:
             value = lines[0].partition(":")[2].partition(" #")[0].strip().strip("\"'")
             found.keep(place, key, value)
         else:
-            found.drop(place, key)
+            found.drop(place, key, number)
     return "\n".join([*out, ""])
 
 
@@ -381,8 +390,8 @@ def _toml(value: Any) -> str:
         return "{ " + ", ".join(f"{json.dumps(k)} = {_toml(v)}" for k, v in value.items()) + " }"
     if isinstance(value, list):
         return "[" + ", ".join(_toml(v) for v in value) + "]"
-    if isinstance(value, datetime | date):
-        return json.dumps(value.isoformat())
+    if isinstance(value, datetime | date):  # not in quotes: uv ignores the whole table then
+        return value.isoformat()
     return json.dumps(value)
 
 
@@ -564,9 +573,8 @@ def window(manager: str, layers: Iterable[tuple[str, str, Any]], now: datetime) 
     for owner in FAMILY[manager]:
         for place, key, value in layers:
             if key in AGE_KEYS[owner] and value is not False:
-                reader: Callable[[str, datetime], float | None] = _days if key == "minreleaseage" else _age
-                if key == "minimumreleaseage":
-                    reader = _minutes
+                readers = {"minreleaseage": _days, "minimumreleaseage": _minutes, "before": _age_utc}
+                reader = readers.get(key, _age_uv if key == "excludenewer" else _age)
                 days = reader(str(value), now)
                 return Window(
                     days, _written(key, value, days), f"{key_name(key)} in {place}", owner == manager
@@ -602,6 +610,22 @@ _WORDS = re.compile(r"(\d+)\s*(second|minute|hour|day|week)s?", re.I)
 _UNITS = {"second": 1 / 86400, "minute": 1 / 1440, "hour": 1 / 24, "day": 1.0, "week": 7.0}
 
 
+def _age_utc(value: str, now: datetime) -> float | None:
+    """npm: a date without a time begins in UTC."""
+    return _age(f"{value}T00:00:00Z" if _is_date(value) else value, now)
+
+
+def _age_uv(value: str, now: datetime) -> float | None:
+    """uv: a date without a time includes that whole day, in local time."""
+    if _is_date(value):
+        value = f"{date.fromisoformat(value) + timedelta(days=1)}T00:00:00"
+    return _age(value, now)
+
+
+def _is_date(value: str) -> bool:
+    return bool(re.fullmatch(r"\d{4}-\d\d-\d\d", value))
+
+
 def _age(value: str, now: datetime) -> float | None:
     """A date, an ISO 8601 duration such as P7D, or a duration such as "7 days"."""
     value = value.strip()
@@ -617,5 +641,5 @@ def _age(value: str, now: datetime) -> float | None:
     except ValueError:
         return None
     if moment.tzinfo is None:
-        moment = moment.astimezone() if "T" in value or " " in value else moment.replace(tzinfo=UTC)
+        moment = moment.astimezone()  # pip: also for a date without a time
     return max((now - moment).total_seconds() / 86400, 0.0)
