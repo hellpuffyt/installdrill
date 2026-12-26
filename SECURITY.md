@@ -13,7 +13,7 @@ A weakness in npm, pnpm, uv or pip belongs to the maintainers of that project, n
 
 ## What the tool promises, and what enforces it
 
-| Promise | macOS | Linux (not yet run, see the README) |
+| Promise | macOS | Linux (run in one container, see the README) |
 |---|---|---|
 | Nothing leaves loopback during a drill | `sandbox-exec` rule, applied by the kernel to every package manager and its children | a network namespace that has only a loopback device |
 | Nothing outside the temporary directory is written | `sandbox-exec` rule | redirected home, cache and temporary directories only; the kernel does not enforce it |
@@ -44,11 +44,11 @@ credential files. On Linux it can, but it cannot send them anywhere. If your `PA
 directory of the project, such as `node_modules/.bin`, the package managers there are used in the same way.
 Do not drill a project whose programs you would not start.
 
-Two commands read your real settings, inside the same sandbox but with your real home directory:
-`npm config get globalconfig` and `pip config list`. For these, programs of the project are never
+Three commands read your real settings, inside the same sandbox but with your real home directory:
+`npm config get globalconfig`, `pip config list` and `uv cache dir`, which shows whether uv can read them. For these, programs of the project are never
 used. These are all programs below the outermost directory that looks like part of the same project (it
 has a `.git`, a `node_modules` or a settings file, and is not your home directory), and everything in a
-`node_modules/.bin`. The output of the two commands stays in memory.
+`node_modules/.bin`. The output of the three commands stays in memory.
 
 On Linux the tool starts itself again in a namespace. Python is told not to look for modules in the
 current directory (`-P`), because that is the project. The same applies if you start it yourself: use the
@@ -57,6 +57,10 @@ current directory before this tool can do anything.
 
 ## Limits of that control
 
+- **What can be left behind.** After `SIGKILL` the temporary directory stays. After every install the tool ends
+  all programs in the process group of the package manager. A program that has moved itself to another group,
+  such as a daemon, is not found and runs on, inside the sandbox. It can also write into the
+  temporary directory while that is removed, so that a part of it stays.
 - Programs that already listen on loopback can be reached during a drill. If one of them forwards
   traffic, such as a local proxy, a package manager could use it. The drill does not copy proxy
   settings, so this would take a package manager that finds such a program by itself.

@@ -31,9 +31,9 @@ python3 -m venv .venv
 pip install .
 ```
 
-**macOS** is tested. **Linux** support is written but has not been run yet: it waits for the first
-run of this repository's CI. It needs `unshare` and permission to create user namespaces. Windows is
-not supported. The tool stops with exit code 2 if it cannot prove that installs stay on loopback.
+**macOS** is tested. **Linux** is tested in one container (Debian, arm64, as root), and not yet on an ordinary
+installation. It needs `unshare` and permission to create user namespaces. Ubuntu 24.04 and most containers
+refuse that by default; the tool then stops with exit code 2 and says why. Windows is not supported. The tool stops with exit code 2 if it cannot prove that installs stay on loopback.
 
 ## Example
 
@@ -50,7 +50,7 @@ With the setting in the right file, everything holds:
 </picture>
 
 Both projects are in [`examples/`](examples). They need pnpm 11.17.0 from Corepack
-(`corepack prepare pnpm@11.17.0`). `installdrill examples/npm` and `installdrill examples/uv` work
+(`corepack enable pnpm`, then `corepack prepare pnpm@11.17.0`). `installdrill examples/npm` and `installdrill examples/uv` work
 with the npm and uv you have.
 
 ### Use
@@ -158,10 +158,12 @@ somebody already put in a reviewed lockfile. The report says what arrived; you d
   system refuses the connection. Then the report cannot name the host, and shows the failed install.
 - Settings are copied from a list of known names, and registry addresses are replaced. Credentials are
   not copied. The report lists what was left out. If something was left out, or not understood, and is not
-  known to be harmless, no check can end as "held": it is inconclusive, and the exit code is not 0.
+  known to be harmless, no check can end as "held" or as "got through": all are inconclusive, and the exit
+  code is 2. [Every place that is read](docs/SETTINGS_SOURCES.md) is listed.
   Only names of settings that installdrill knows are shown, because any other text could be a pasted
-  credential. For the rest the report gives the file, and the line in `.npmrc` and `requirements.txt`.
-- The temporary directory is removed at the end, also after Ctrl-C, `SIGTERM` or a closed terminal. After
+  credential. For the rest the report gives the file, and the line in `.npmrc`,
+  `pnpm-workspace.yaml` and `requirements.txt`.
+- The temporary directory is removed at the end, also after Ctrl-C, `SIGTERM`, `SIGQUIT` or a closed terminal. After
   `kill -9` (`SIGKILL`) nothing can clean up: a directory `installdrill-*` stays in your temporary
   directory, and the last install may run on for a few seconds. You can delete the directory.
 
@@ -173,17 +175,23 @@ What enforces each point, and where it ends, is in [SECURITY.md](SECURITY.md).
 - **One command per check.** `npm install -g`, `npm update`, `uv pip install`, `uv tool install` and
   others may behave differently. fencegap covers more commands for cooldowns.
 - **Settings in parent directories are not used.** If the package manager would take settings from there, as
-  in a workspace, no check can end as "held". Drill the root of the workspace instead.
+  in a workspace, every check is inconclusive. Drill the root of the workspace instead.
 - **Command-line options in your scripts or CI files are not seen**, such as `npm ci --ignore-scripts`.
 - **Settings outside the list are not copied.** Some cannot change the result, such as `[tool.uv.pip]`,
-  explicit uv indexes and `overrides`. With others the drill can only find problems, not confirm that a
-  check holds. Examples are `.pnpmfile.cjs`, `userconfig` in `.npmrc`, `-r` in a requirements file,
+  explicit uv indexes and `overrides`. With any other, all checks are inconclusive. The report still says
+  what arrived in the drill. Examples are `.pnpmfile.cjs`, `userconfig` in `.npmrc`, `-r` in a requirements file,
   `PIP_CONFIG_FILE`, `UV_DEFAULT_INDEX`, and values with `${VARIABLE}`. Exceptions for package names only
   matter if they match `installdrill-*`.
 - **Your own lockfile is not tested.** The drill makes one for its test packages. A real lockfile without
   integrity hashes is not noticed by `tampered`.
 - **Every address except the usual public ones counts as private** in `lookalike`. A public mirror is
   therefore reported like a private registry.
+- **Publish times of a private registry:** npm 11 and pnpm 11 let a package in if the registry does not say
+  when it was published. With a private default registry the drill tries that too, and the result is
+  then inconclusive. For a registry that serves only one scope it is not tried.
+- **pnpm needs npm beside it.** npm says where the global `npmrc` is. Without it every pnpm check is
+  inconclusive.
+- **`engines.pnpm` and `volta.pnpm`** in `package.json` are not taken as signs of pnpm.
 - **Your private registry is not contacted.** If it blocks new packages itself, or passes requests on
   to the public registry, the drill cannot see that.
 - **pip:** requirements files with hashes, constraints files and `find-links` are not covered.
@@ -225,7 +233,7 @@ result is in the [journal](docs/ENGINEERING_JOURNAL.md).
 
 ### What was really run
 
-On 24 December 2026, on macOS 27.0.1 (Apple silicon), by `tools/matrix.py`:
+On 25 December 2026, on macOS 27.0.1 (Apple silicon), by `tools/matrix.py`:
 
 | Manager | Settings | fresh | transitive | lockfile | runner | script | tampered |
 |---|---|---|---|---|---|---|---|
@@ -258,7 +266,7 @@ Notes on these results:
   user-level `uv.toml` does reach it.
 - pnpm 10.33.0 did not apply the project's cooldown to `pnpm dlx`; pnpm 11.17.0 did.
 
-**Not run:** Linux, other versions of these package managers (npm 12, for example), pnpm installed
+**Not run:** other versions of these package managers (npm 12, for example), pnpm installed
 without Corepack, and every package manager that the report lists as not tested.
 
 ## Contributing

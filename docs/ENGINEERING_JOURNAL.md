@@ -88,7 +88,7 @@ absent, pnpm is reported as not tested. Testing another version would answer a d
 - **uvx** reads user settings but not project settings, as documented.
 - **pnpm 10.33.0** did not apply `minimumReleaseAge` from `pnpm-workspace.yaml` to `pnpm dlx`.
 
-## 7. What two independent reviews found
+## 7. What three independent reviews found
 
 ### First review
 
@@ -145,6 +145,34 @@ other places. The rule is now the other way round: what is not positively unders
 `tests/test_against_real_installs.py` is the answer to the class. It runs the real package manager in the
 same unchanged project, against the loopback registry, and compares.
 
+### Third review
+
+It also ran the tool on Linux for the first time, and found the same class of mistake a third time.
+
+- **Blocked namespaces on Linux** (the default in containers and on Ubuntu 24.04) ended with exit code 1, which means
+  "something got through". `unshare` replaced the tool, so its exit code became the tool's. It is now tried first.
+- **A private registry without publish times.** npm 11 and pnpm 11 then let an hour-old version in, but the drill's
+  registry always sent the times. The age checks now run a second time without them.
+- **Blame for settings that the drill had left out.** A protection in the root of a workspace was
+  reported as "got through". A doubt now makes that inconclusive as well. The cost: a drill with a doubt has no
+  verdict at all, only a description of what arrived.
+- **`auth.ini`, `package.yaml` and `package.json5`** of pnpm were not read and not mentioned.
+- **Dates without a time.** uv includes the whole local day, pip starts at local midnight, npm starts at
+  midnight UTC. This was measured with versions published around those hours.
+- **Smaller:** a scope that is meant to be public was called a look-alike; of a setting written twice, the first
+  counted; two quick signals left the temporary directory; a program left behind could hold up the drill.
+
+Because finding single places one by one had failed twice, the places were then listed by recording what the package
+managers open ([the table](SETTINGS_SOURCES.md)). That showed more that nobody had reported:
+
+- One value of a wrong type makes uv ignore the whole `[tool.uv]` table with only a warning. The drill copied the
+  other values and said "held". It even repaired one such mistake, a date without quotes.
+- `PREFIX` moves the global `npmrc`, and `/etc/xdg` is a default place for uv.
+- Corepack takes the version of pnpm from a `package.json` above the project.
+- pnpm looks for three other spellings of `pnpm-workspace.yaml`, and for a `.pnpmfile.cjs` in the home directory.
+
+On the version before these changes, 11 of the 43 tests in `tests/test_sources.py` fail.
+
 ## 8. Evidence that the safety tests can fail
 
 `test_the_credential_test_can_fail` adds a planted credential to the clean copy. The same search
@@ -156,42 +184,57 @@ it, and no check passes.
 
 ## 9. Not done
 
-- **Linux has not been run.** The namespace code is there and must pass the same proof before a
-  drill. CI will be the first real run.
+- **Linux outside a container**, on x86-64, or as an ordinary user whose system allows namespaces.
 - `npm install -g`, Yarn, Bun and Deno.
 - npm 12 and newer pnpm versions.
 
-## 10. Test runs, 24 December 2026, macOS 27.0.1
+## 10. Test runs, 25 December 2026
 
-All 142 tests passed, with npm 11.17.0, pnpm 9.15.9, 10.33.0 and 11.17.0, uv 0.12.15 and pip 26.3. None was
-skipped. They ran in parts, two at a time, on a busy machine; `-k` selected the parts, and together they contain each
-test once. The part marked with a star ran on version `bf29cca`, the others on `8992431`. The only difference between the
-two is one expectation in a test of the starred part. Later commits change only documents.
+With npm 11.17.0, pnpm 9.15.9, 10.33.0 and 11.17.0, uv 0.12.15 and pip 26.3. The tests ran in parts, one after
+the other, on a busy machine; `-k` selected the parts, and together they contain each test once.
 
 ```text
-$ python tests -q tests/test_against_real_installs.py
-npm                       8 passed in 36.91s
-pnpm, registry variables  6 passed in 20.40s
-pip                       9 passed in 39.77s
-uv, environments          6 passed in 28.50s
-$ python tests -q tests/test_installs.py
-npm                       7 passed in 31.45s
-pnpm                      6 passed in 47.62s
-uv and pip *             16 passed in 57.99s
-$ python tests -q tests/test_safety.py
-fallback and others       4 passed in 24.75s
-the rest                 17 passed in 40.76s
-$ python tests -q tests/test_units.py
-                         63 passed in 2.37s
+                                    macOS 27.0.1          Linux container
+tests/test_against_real_installs.py
+  must not hold: pnpm, uv            7 passed in 41.85s    7 passed in 34.98s
+  must not hold: pip                 8 passed in 60.38s    8 passed in 45.76s
+  must not hold: npm                 5 passed in 39.00s    5 passed in 64.06s
+  must hold                         12 passed in 62.54s   12 passed in 90.17s
+  the rest                          14 passed in 96.16s   14 passed in 55.97s *
+tests/test_installs.py
+  pnpm                               6 passed in 62.01s    6 passed in 58.45s
+  npm                                7 passed in 46.67s    7 passed in 45.24s
+  uv and pip                        16 passed in 54.39s   16 passed in 44.21s
+tests/test_safety.py
+  fallback and others                4 passed in 28.62s    4 passed in 25.37s *
+  the rest                          21 passed in 52.70s   20 passed, 1 skipped in 50.05s *
+tests/test_sources.py               43 passed in 66.05s   43 passed in 52.27s *
+tests/test_units.py                 69 passed in 4.93s    69 passed in 2.72s
 ```
 
-The first run of these parts was not clean. pip printed a warning about its cache, the new rule took that for an
-unknown setting, and every pip check became inconclusive. pip is now asked without its cache.
+That is 212 passed on macOS; 211 passed and 1 skipped on Linux. The skipped test is about writes outside the temporary
+directory, which the sandbox stops only on macOS.
 
-On `5af6136`, the version before the second review, 19 of the 29 tests in `test_against_real_installs.py` fail: 15
-settings that a real install does not obey, two about pip environments and two about registry variables.
+The Linux parts with a star ran on `ebe1600`, everything else on `d15f054`. The two differ only in one helper of
+`test_against_real_installs.py` and in CONTRIBUTING. The three macOS tests that use the helper were repeated on
+`ebe1600` and passed.
 
-`tools/matrix.py` ran on `8992431`. Its 15 rows are equal to those in the README.
+**The starred parts had failed at first**, with 23 failures from two causes in the setup:
+
+- 22: the default version of pnpm in the container was not in the Corepack cache. Every drill of pnpm without a named
+  version was reported as "not tested". `corepack prepare pnpm@11.17.0 --activate` was missing in CONTRIBUTING.
+- 1: a test took the pip of the base Python, which is 25.0.1 in that image. It let an hour-old version in although
+  `uploaded-prior-to` was in `pip.conf`, and the drill said so. The test now uses the pip on the `PATH`.
+
+**The container** was `python:3.12-slim` (Debian, arm64) with Python 3.12, as root, with `SYS_ADMIN` and without the seccomp
+and AppArmor profiles. In the same image with default rights, as an ordinary user, `installdrill examples/npm` stopped
+with exit code 2 and the reason. The four examples had the same exit codes as on macOS: 1, 0, 1 and 1.
+
+**On `86932dc`, the version before the third review,** these new tests fail: 6 of units, 6 of safety, 11 of sources and
+14 comparisons with real installs.
+
+`tools/matrix.py` ran on `d15f054`, on macOS. Its 15 rows are equal to those in the README. The commands of the README
+were run in a fresh clone of `ebe1600`.
 
 ## 11. Licences
 

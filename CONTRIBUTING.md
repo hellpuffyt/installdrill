@@ -31,7 +31,8 @@ python tests
 The full run makes many real installs and takes about six minutes. `python tests
 tests/test_units.py` takes a few seconds.
 
-**Linux has not been run yet**, neither the tool nor these tests. It waits for the first run of the CI.
+On Linux the tests need permission to create user namespaces. In a container they passed with
+`--cap-add SYS_ADMIN --security-opt seccomp=unconfined --security-opt apparmor=unconfined`.
 The steps are meant to be the same there, but use `python tests`, not `pytest`, because it first
 enters the network namespace that a drill needs.
 

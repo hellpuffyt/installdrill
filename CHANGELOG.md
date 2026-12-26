@@ -14,5 +14,5 @@ follow [Semantic Versioning](https://semver.org/).
 - A sandbox that keeps every install on loopback, and a tripwire that names the outside hosts a
   package manager asks for.
 - A setting that is left out or not understood, and may weaken a protection, makes a check inconclusive,
-  never "held".
+  never "held" or "got through".
 - Text and JSON reports, and exit codes for CI. In a terminal the verdicts are colored; `NO_COLOR` turns that off.
