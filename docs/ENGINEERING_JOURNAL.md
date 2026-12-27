@@ -190,6 +190,23 @@ On the version before these changes, 11 of the 43 tests in `tests/test_sources.p
 `test_the_comparison_can_fail` plants the first fault again: the drill then says "held" while the real install lets the
 package in.
 
+### First run on GitHub
+
+On Ubuntu all tests passed. On macOS 16 of 241 failed, all of them with pip: the tripwire had seen
+`static.rust-lang.org:443`.
+
+- pip runs `rustc --version` to describe the machine in its user agent. On that runner `rustc` belongs to the rustup of
+  Homebrew, which gives rustup a default toolchain through its own settings file. In the drill's empty home directory
+  that toolchain is missing, so rustup tried to download it.
+- It was not only a problem of the tests: with this rustup every age and script check of pip ended as inconclusive or
+  with an outside host in the report. No check said "held" wrongly. It had not shown here, because the rustup on the
+  development machine has no such file, and then only prints an error.
+- It was repeated with a real rustup and that setting, with all connections refused. `RUSTUP_AUTO_INSTALL=0`, which the
+  drill now sets, stops the attempt. The tripwire has no exception for the host.
+
+The fifth review asked for a clear message if `devEngines` names pnpm 12, and for `cleanupUnusedCatalogs` and
+`autoDedupe` to be [looked up](SETTINGS_SOURCES.md). `PREFIX` may now contain a colon.
+
 ## 8. Evidence that the safety tests can fail
 
 `test_the_credential_test_can_fail` adds a planted credential to the clean copy. The same search

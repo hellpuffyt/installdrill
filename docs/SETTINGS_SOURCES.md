@@ -75,6 +75,8 @@ The same version arrived, the script ran or did not run, and changed bytes were 
 | `shellEmulator` | runs a script in pnpm's own shell; whether it runs is decided before |
 | `dedupePeers` | shortens the names of peer dependencies in the lockfile; the test packages have none |
 | `dedupeInjectedDeps`, `preferWorkspacePackages` | only about packages of your own workspace |
+| `cleanupUnusedCatalogs` | removes unused catalog entries from `pnpm-workspace.yaml` after an install |
+| `autoDedupe` | exists only from pnpm 12.6.0 on, which is refused; there it can decide which version arrives. Older versions ignore it |
 | `minimumReleaseAgeExcludePrune`, `trustPolicyExcludePrune` | remove old exceptions after the lockfile is written. Neither exists in 10.33.0 or 11.17.0, so the installs show only that they are ignored; the rest is from the documentation |
 
 `lockfile` is copied, because it does matter: with `lockfile: false`, pnpm 11.17.0 has no locked install, and those
