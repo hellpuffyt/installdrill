@@ -41,6 +41,8 @@ dedupeInjectedDeps: false
 preferWorkspacePackages: true
 minimumReleaseAgeExcludePrune: true
 trustPolicyExcludePrune: true
+cleanupUnusedCatalogs: true
+autoDedupe: true
 """
 ROOT = json.dumps({"name": "root", "private": True, "workspaces": ["project"]})
 SOURCE = "--no-binary :all:\n"
@@ -310,6 +312,7 @@ def real_install(world: World, manager: str, pip: str = "pip3", timeless: bool =
         "TMPDIR": str(markers),
         "XDG_CACHE_HOME": str(root / "cache"),
         "COREPACK_ENABLE_NETWORK": "0",
+        "RUSTUP_AUTO_INSTALL": "0",  # the home directory is replaced here as well
         "HTTPS_PROXY": tripwire.url,
         "HTTP_PROXY": tripwire.url,
         "NO_PROXY": "127.0.0.1",

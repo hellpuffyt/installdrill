@@ -41,13 +41,15 @@ PIP_KEYS = "uploaded-prior-to only-binary no-binary pre all-releases only-final 
 # Settings that are left out although they are harmless: they cannot change which test package arrives.
 # Each was looked up in the package manager's own documentation on 23 December 2026. "explicit-index"
 # stands for an index with `explicit = true`. Those that `npm run` and `uv run` set by themselves are
-# not documented; tests/test_installs.py tries them.
+# not documented; tests/test_installs.py tries them. "auto-dedupe" exists only in pnpm 12, which is refused;
+# look at it again before pnpm 12 is supported.
 SET_BY_RUNNERS = {"npm": ["npm-version", "local-prefix", "global-prefix"], "uv": ["run-recursion-depth"]}
 HARMLESS = {
     "npm": """
         access allowed-deprecated-versions audit audit-config audit-level auth-type
-        auto-install-peers bin-links browser ca cache cache-dir cache-max cache-min cafile catalog
-        catalog-mode catalogs cert child-concurrency color commit-hooks dedupe-direct-deps
+        auto-dedupe auto-install-peers bin-links browser ca cache cache-dir cache-max cache-min cafile catalog
+        catalog-mode catalogs cert child-concurrency cleanup-unused-catalogs color commit-hooks
+        dedupe-direct-deps
         dedupe-injected-deps dedupe-peers
         deploy-all-files depth editor enable-pre-post-scripts engine-strict extend-node-path
         fetch-retries fetch-retry-factor fetch-retry-maxtimeout fetch-retry-mintimeout fetch-timeout

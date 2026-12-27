@@ -128,6 +128,13 @@ def test_a_place_that_the_drill_may_not_find_is_a_doubt(
     assert doubts(world, manager)
 
 
+def test_a_colon_in_a_prefix_is_no_doubt(world: World) -> None:
+    need("npm")
+    world.write({"project/package.json": "{}"})
+    world.monkeypatch.setenv("PREFIX", "/nonexistent/x:y")
+    assert doubts(world, "npm") == []
+
+
 def test_the_usual_places_are_no_doubt_if_npm_run_names_them(world: World) -> None:
     need("npm")
     world.write({"project/package.json": "{}"})

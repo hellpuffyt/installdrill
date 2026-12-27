@@ -2,6 +2,7 @@
 
 import json
 import os
+import sys
 from pathlib import Path
 from shlex import quote
 
@@ -130,6 +131,52 @@ def test_pip_with_settings(world: World) -> None:
     conf = "[install]\nuploaded-prior-to = P7D\nonly-binary = :all:\n"
     world.write({"project/requirements.txt": "", "home/.config/pip/pip.conf": conf})
     assert world.verdicts("pip") == row(HELD, HELD, HELD, NONE, HELD, NONE, NONE)
+
+
+RUSTC = """#!{python} -IS
+# Like the rustc of Homebrew's rustup, which has a default toolchain that is not in a new home directory.
+import os, socket
+from urllib.parse import urlsplit
+if os.environ.get("RUSTUP_AUTO_INSTALL") != "0":
+    proxy = urlsplit(os.environ["HTTPS_PROXY"])
+    with socket.create_connection((proxy.hostname, proxy.port)) as line:
+        line.sendall(b"CONNECT static.rust-lang.org:443 HTTP/1.1\\r\\n\\r\\n")
+        line.recv(1)
+raise SystemExit("the toolchain is not installed")
+"""
+
+
+def test_pip_does_not_make_rustup_download_a_toolchain(world: World) -> None:
+    """pip runs `rustc --version` for its user agent. The second half shows that this test can fail."""
+    need("pip3")
+    world.write({"home/bin/rustc": RUSTC.format(python=sys.executable), "project/requirements.txt": ""})
+    (world.home / "bin/rustc").chmod(0o755)
+    world.monkeypatch.setenv("PATH", f"{world.home / 'bin'}{os.pathsep}{os.environ['PATH']}")
+    (found,) = world.drill("pip", checks=("fresh",))["managers"][0]["checks"]
+    assert (found["verdict"], found["outside"]) == (THROUGH, [])
+    environment = Manager.environment
+
+    def without(manager: Manager, case: Case, own: bool) -> dict[str, str]:
+        return environment(manager, case, own) | {"RUSTUP_AUTO_INSTALL": "1"}
+
+    world.monkeypatch.setattr(Manager, "environment", without)
+    (found,) = world.drill("pip", checks=("fresh",))["managers"][0]["checks"]
+    assert found["outside"] == ["static.rust-lang.org:443"]
+
+
+@pytest.mark.parametrize(
+    ("version", "reason"), [("^12.30.1", "pnpm 12 is not"), ("^11.29.0", "did not start")]
+)
+def test_dev_engines_explain_why_pnpm_does_not_start(world: World, version: str, reason: str) -> None:
+    need("npm")
+    engines = {"packageManager": {"name": "pnpm", "version": version, "onFail": "error"}}
+    world.write({"project/package.json": json.dumps({"name": "x", "devEngines": engines})})
+    world.write({"home/bin/pnpm": "#!/bin/sh\necho ERROR wrong version\nexit 1\n"})
+    (world.home / "bin/pnpm").chmod(0o755)
+    world.monkeypatch.setenv("PATH", f"{world.home / 'bin'}{os.pathsep}{os.environ['PATH']}")
+    report = world.drill("pnpm")
+    assert report["exit_code"] == 2
+    assert reason in report["not_tested"][0]["reason"]
 
 
 def test_a_setting_that_breaks_every_install_is_not_a_pass(world: World) -> None:

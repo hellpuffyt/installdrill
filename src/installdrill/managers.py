@@ -103,6 +103,7 @@ class Manager:
     env: dict[str, str] = field(default_factory=dict)
     open_files: dict[str, str] = field(default_factory=dict)  # every protection off
     version: str = ""
+    started: bool = False
 
     actions: ClassVar[tuple[str, ...]] = (INSTALL, FROZEN, RUN)
     lockfile: ClassVar[str] = ""
@@ -152,6 +153,8 @@ class Manager:
             "COREPACK_ENABLE_NETWORK": "0",
             "COREPACK_ENABLE_AUTO_PIN": "0",
             "COREPACK_DEFAULT_TO_LATEST": "0",
+            # pip asks `rustc` for its version. rustup may not download a toolchain to answer that.
+            "RUSTUP_AUTO_INSTALL": "0",
             "PYTHONDONTWRITEBYTECODE": "1",
         }
         for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
@@ -189,7 +192,9 @@ class Manager:
         env |= {"PATH": self.drill.trusted_path, "HOME": str(self.drill.home)}
         env |= {k: real[k] for k in ASKED_WITH if k in real}
         for name in ASKED_WITH:
-            if any(part and not part.startswith("/") for part in real.get(name, "").split(":")):
+            value = real.get(name, "")
+            parts = value.split(":") if name == "XDG_CONFIG_DIRS" else [value]
+            if any(part and not part.startswith("/") for part in parts):
                 self.found.doubt(f"{name}, which is a relative path (environment)")
         env |= {"npm_config_cache": str(case.root / "tmp"), "npm_config_update_notifier": "false"}
         env |= {"PYTHONDONTWRITEBYTECODE": "1", "TMPDIR": str(case.root / "tmp")}
@@ -206,6 +211,7 @@ class Manager:
         case = self.new_case()
         case.write(self.project_files(None, own=True))
         done = self.run([self.executable, "--version"], case, own=True)
+        self.started = True
         words = done.output.split()
         if done.code == 0 and words:
             version = words[1:2] if self.name in ("uv", "pip") else words[-1:]
@@ -389,8 +395,14 @@ class Pnpm(Node):
     def unsupported(self) -> str:
         """pnpm 12 keeps a lock in /tmp, outside the drill, and looks itself up in the registry."""
         version = self.version or str(self.base.get("packageManager", "")).removeprefix("pnpm@")
+        if self.started and not version:
+            # pnpm 11 stops if it is not the version named here. pnpm 10 takes no notice.
+            wanted = (self.base.get("devEngines") or {}).get("packageManager")
+            for entry in wanted if isinstance(wanted, list) else [wanted]:
+                if isinstance(entry, dict) and entry.get("name") == "pnpm":
+                    version = str(entry.get("version", "")).lstrip("^~=v> ")
         major = re.match(r"\d+", version)
-        if major and int(major[0]) >= 12:
+        if major and int(major[0]) >= 12 and "||" not in version:
             return f"pnpm {major[0]} is not supported yet; pnpm 9, 10 and 11 are"
         return ""
 
