@@ -88,7 +88,7 @@ absent, pnpm is reported as not tested. Testing another version would answer a d
 - **uvx** reads user settings but not project settings, as documented.
 - **pnpm 10.33.0** did not apply `minimumReleaseAge` from `pnpm-workspace.yaml` to `pnpm dlx`.
 
-## 7. What three independent reviews found
+## 7. What four independent reviews found
 
 ### First review
 
@@ -172,6 +172,23 @@ managers open ([the table](SETTINGS_SOURCES.md)). That showed more that nobody h
 - pnpm looks for three other spellings of `pnpm-workspace.yaml`, and for a `.pnpmfile.cjs` in the home directory.
 
 On the version before these changes, 11 of the 43 tests in `tests/test_sources.py` fail.
+
+### Fourth review
+
+- **A settings file under a name that means another place.** `npm_config_globalconfig=./g` is relative to the
+  project, and npm was asked from an empty directory. `npm_config_userconfig='${HOME}/u'` was not expanded. Both files
+  were then "empty", and the drill said "held". Names that depend on the directory or on a variable are now doubts.
+  The same mistake was then found in `PREFIX`, in a `prefix` of the user's `.npmrc`, and in relative `XDG_*` variables.
+- **pnpm 12** ended as inconclusive, and the report blamed the settings. It creates
+  `/tmp/pnpm-store-operation-locks-<uid>` whatever `TMPDIR` says, which the sandbox refuses. The sandbox stays as it is;
+  pnpm 12 is refused before any install.
+- **Common pnpm settings made most real projects inconclusive.** Six were tried one by one and are now known to be
+  harmless ([how](SETTINGS_SOURCES.md)). `lockfile` was expected to weaken the check of changed bytes. It does not, but pnpm
+  11 has no locked install without it, so it is copied.
+- **A time limit in the run without publish times** counted as "held". It is now inconclusive.
+
+`test_the_comparison_can_fail` plants the first fault again: the drill then says "held" while the real install lets the
+package in.
 
 ## 8. Evidence that the safety tests can fail
 

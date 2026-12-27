@@ -19,6 +19,9 @@ A cooldown, blocked install scripts and a private registry all depend on a few l
 names and units differ between tools and versions, some commands read other files than you expect,
 and a wrong line usually gives no error. You see that it did not work when a bad package arrives.
 
+It works with npm, pnpm 9 to 11, uv and pip. **pnpm 12 is not supported yet**: it keeps a lock file in `/tmp`,
+outside the drill's own directory, and that is not allowed. The report then says "not tested", exit code 2.
+
 ## Install
 
 You need Python 3.11 or later. There are no other dependencies. The package is not on PyPI.
@@ -32,8 +35,10 @@ pip install .
 ```
 
 **macOS** is tested. **Linux** is tested in one container (Debian, arm64, as root), and not yet on an ordinary
-installation. It needs `unshare` and permission to create user namespaces. Ubuntu 24.04 and most containers
-refuse that by default; the tool then stops with exit code 2 and says why. Windows is not supported. The tool stops with exit code 2 if it cannot prove that installs stay on loopback.
+installation. It needs `unshare` and permission to create user namespaces, which Ubuntu 24.04 and most
+containers refuse by default. Windows is not supported.
+
+If the tool cannot prove that installs stay on loopback, it stops with exit code 2 and says why.
 
 ## Example
 
@@ -50,8 +55,8 @@ With the setting in the right file, everything holds:
 </picture>
 
 Both projects are in [`examples/`](examples). They need pnpm 11.17.0 from Corepack
-(`corepack enable pnpm`, then `corepack prepare pnpm@11.17.0`). `installdrill examples/npm` and `installdrill examples/uv` work
-with the npm and uv you have.
+(`corepack enable pnpm`, then `corepack prepare pnpm@11.17.0`). `installdrill examples/npm` and
+`installdrill examples/uv` work with the npm and uv you have.
 
 ### Use
 
@@ -186,9 +191,10 @@ What enforces each point, and where it ends, is in [SECURITY.md](SECURITY.md).
   integrity hashes is not noticed by `tampered`.
 - **Every address except the usual public ones counts as private** in `lookalike`. A public mirror is
   therefore reported like a private registry.
-- **Publish times of a private registry:** npm 11 and pnpm 11 let a package in if the registry does not say
-  when it was published. With a private default registry the drill tries that too, and the result is
-  then inconclusive. For a registry that serves only one scope it is not tried.
+- **A private default registry never gives "held" for a cooldown of npm 11 or pnpm 11.** Both let a package in
+  if the registry does not say when it was published, and the drill cannot ask yours. The age checks are then
+  inconclusive, even if your registry does send the times. For a registry that serves only one scope this is
+  not checked at all.
 - **pnpm needs npm beside it.** npm says where the global `npmrc` is. Without it every pnpm check is
   inconclusive.
 - **`engines.pnpm` and `volta.pnpm`** in `package.json` are not taken as signs of pnpm.
@@ -266,7 +272,7 @@ Notes on these results:
   user-level `uv.toml` does reach it.
 - pnpm 10.33.0 did not apply the project's cooldown to `pnpm dlx`; pnpm 11.17.0 did.
 
-**Not run:** other versions of these package managers (npm 12, for example), pnpm installed
+**Not run:** other versions of these package managers (npm 12 and pnpm 12, for example), pnpm installed
 without Corepack, and every package manager that the report lists as not tested.
 
 ## Contributing

@@ -15,4 +15,5 @@ follow [Semantic Versioning](https://semver.org/).
   package manager asks for.
 - A setting that is left out or not understood, and may weaken a protection, makes a check inconclusive,
   never "held" or "got through".
+- pnpm 12 is reported as not supported yet, and no install is tried with it.
 - Text and JSON reports, and exit codes for CI. In a terminal the verdicts are colored; `NO_COLOR` turns that off.

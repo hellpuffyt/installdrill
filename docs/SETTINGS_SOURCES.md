@@ -25,14 +25,22 @@ neither uses it nor doubts the result.
 | `.npmrc` of the project \* | used | ignored by npm in a workspace member, see the next line |
 | `package.json` in a directory above | doubt | if it has `workspaces`, or if the project has no `package.json` |
 | `node_modules` in a directory above | doubt | if the project has no `package.json` |
-| `~/.npmrc`, or the file in `npm_config_userconfig` \* | used | |
-| global `npmrc` \* | used | npm is asked where it is, with your `PREFIX`, `DESTDIR` and `npm_config_*` |
+| `~/.npmrc` \* | used | a `prefix` in it that is relative or contains `${` is a doubt |
+| the file in `npm_config_userconfig` \* | used, or a doubt | see below |
+| global `npmrc` \* | used, or a doubt | npm is asked where it is, with your `PREFIX`, `DESTDIR` and `npm_config_*`; see below |
 | `npmrc` in the directory of npm | own | but a `registry` in it is hidden by the drill |
 | `npm_config_*` \* | used | |
 | `package.json` of the project | used | `allowScripts`, `packageManager`, `devEngines` |
 | `package-lock.json`, `npm-shrinkwrap.json` | not used | the drill makes its own; see the limits in the README |
 
+The drill works in another directory, so it may not find a file under the name that you gave. It is a doubt if
+`npm_config_userconfig`, `npm_config_globalconfig` or `npm_config_prefix` is relative (except `~/`) or contains `${`,
+which npm replaces, or if one of the first two names a file that does not exist. A relative path in `PREFIX`,
+`DESTDIR` or an `XDG_*` variable is a doubt for all package managers.
+
 ## pnpm 9.15.9, 10.33.0 and 11.17.0
+
+pnpm 12 is not supported.
 
 | Place | Read by | Drill | Notes |
 |---|---|---|---|
@@ -48,6 +56,7 @@ neither uses it nor doubts the result.
 | `~/.pnpmfile.cjs` \*, `~/.pnpmfile.mjs` | 10, 11 | doubt | looked for |
 | `~/.npmrc` \* | all | used | 11: registries and credentials |
 | the file in `npm_config_userconfig` | 9, 10 | used, and a doubt | whether it counts depends on the version |
+| `pnpm_config_userconfig`, `pnpm_config_globalconfig`, `pnpm_config_prefix` | not examined | doubt | |
 | `rc` in the configuration directory \* | 9, 10 | used | a `registry` in it counts in 9.15.9 and not in 10.33.0, so it is a doubt |
 | `config.yaml` in the configuration directory \* | 11 | used | |
 | `auth.ini` in the configuration directory \* | 11 | used | it has priority over `~/.npmrc` |
@@ -56,6 +65,20 @@ neither uses it nor doubts the result.
 | `npm_config_*` \*, `pnpm_config_*` \* | 9 and 10 the first, 11 the second | used | both are passed on, and pnpm decides |
 | `COREPACK_ENABLE_PROJECT_SPEC` \*, `COREPACK_ENABLE_STRICT`, `COREPACK_ENV_FILE` | Corepack | doubt | |
 | `.corepack.env` | Corepack | not used | it can contain only variables of Corepack; in a test it did not change the version |
+
+**Settings that are left out and called harmless.** These were looked up in the documentation and in the source code
+of 10.33.0 and 11.17.0. Each was then tried alone in a real install, with a cooldown and with everything allowed.
+The same version arrived, the script ran or did not run, and changed bytes were refused, all as without the setting.
+
+| Setting | What it does |
+|---|---|
+| `shellEmulator` | runs a script in pnpm's own shell; whether it runs is decided before |
+| `dedupePeers` | shortens the names of peer dependencies in the lockfile; the test packages have none |
+| `dedupeInjectedDeps`, `preferWorkspacePackages` | only about packages of your own workspace |
+| `minimumReleaseAgeExcludePrune`, `trustPolicyExcludePrune` | remove old exceptions after the lockfile is written. Neither exists in 10.33.0 or 11.17.0, so the installs show only that they are ignored; the rest is from the documentation |
+
+`lockfile` is copied, because it does matter: with `lockfile: false`, pnpm 11.17.0 has no locked install, and those
+checks are inconclusive.
 
 The configuration directory is `$XDG_CONFIG_HOME/pnpm`, or else `~/Library/Preferences/pnpm` on macOS and
 `~/.config/pnpm` on Linux.

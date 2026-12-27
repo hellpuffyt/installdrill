@@ -61,6 +61,8 @@ current directory before this tool can do anything.
   all programs in the process group of the package manager. A program that has moved itself to another group,
   such as a daemon, is not found and runs on, inside the sandbox. It can also write into the
   temporary directory while that is removed, so that a part of it stays.
+- **pnpm 12 is refused.** It creates a lock in `/tmp` whatever `TMPDIR` says. On Linux nothing would stop that write.
+  If `package.json` does not name the version, pnpm is started once inside the sandbox to ask for it.
 - Programs that already listen on loopback can be reached during a drill. If one of them forwards
   traffic, such as a local proxy, a package manager could use it. The drill does not copy proxy
   settings, so this would take a package manager that finds such a program by itself.
