@@ -205,53 +205,45 @@ it, and no check passes.
 - `npm install -g`, Yarn, Bun and Deno.
 - npm 12 and newer pnpm versions.
 
-## 10. Test runs, 25 December 2026
+## 10. Test runs, 27 December 2026
 
-With npm 11.17.0, pnpm 9.15.9, 10.33.0 and 11.17.0, uv 0.12.15 and pip 26.3. The tests ran in parts, one after
-the other, on a busy machine; `-k` selected the parts, and together they contain each test once.
+On commit `df94e70`, with npm 11.17.0, pnpm 9.15.9, 10.33.0 and 11.17.0, uv 0.12.15 and pip 26.3. The tests ran in
+parts, one after the other; `-k` selected the parts, and together they contain each test once. Later commits
+change only documents.
 
 ```text
                                     macOS 27.0.1          Linux container
 tests/test_against_real_installs.py
-  must not hold: pnpm, uv            7 passed in 41.85s    7 passed in 34.98s
-  must not hold: pip                 8 passed in 60.38s    8 passed in 45.76s
-  must not hold: npm                 5 passed in 39.00s    5 passed in 64.06s
-  must hold                         12 passed in 62.54s   12 passed in 90.17s
-  the rest                          14 passed in 96.16s   14 passed in 55.97s *
+  must not hold: pnpm, uv            9 passed in 27.24s    9 passed in 34.00s
+  must not hold: pip                 8 passed in 25.57s    8 passed in 22.74s
+  must not hold: npm                 9 passed in 35.18s    9 passed in 39.32s
+  must hold                         14 passed in 47.60s   14 passed in 45.39s
+  the rest                          16 passed in 55.34s   16 passed in 48.16s
 tests/test_installs.py
-  pnpm                               6 passed in 62.01s    6 passed in 58.45s
-  npm                                7 passed in 46.67s    7 passed in 45.24s
-  uv and pip                        16 passed in 54.39s   16 passed in 44.21s
+  pnpm                              10 passed in 43.78s   10 passed in 53.98s
+  npm                                7 passed in 23.33s    7 passed in 22.81s
+  uv, pip and others                17 passed in 37.17s   17 passed in 35.88s
 tests/test_safety.py
-  fallback and others                4 passed in 28.62s    4 passed in 25.37s *
-  the rest                          21 passed in 52.70s   20 passed, 1 skipped in 50.05s *
-tests/test_sources.py               43 passed in 66.05s   43 passed in 52.27s *
-tests/test_units.py                 69 passed in 4.93s    69 passed in 2.72s
+  fallback and others                4 passed in 21.51s    4 passed in 24.01s
+  the rest                          21 passed in 26.22s   20 passed, 1 skipped in 29.22s
+tests/test_sources.py
+  npm and pnpm, pip: ignored        31 passed in 21.04s   31 passed in 33.38s
+  the rest                          26 passed in 26.60s   26 passed in 33.84s
+tests/test_units.py                 69 passed in 1.74s    69 passed in 2.12s
 ```
 
-That is 212 passed on macOS; 211 passed and 1 skipped on Linux. The skipped test is about writes outside the temporary
+That is 241 passed on macOS; 240 passed and 1 skipped on Linux. The skipped test is about writes outside the temporary
 directory, which the sandbox stops only on macOS.
-
-The Linux parts with a star ran on `ebe1600`, everything else on `d15f054`. The two differ only in one helper of
-`test_against_real_installs.py` and in CONTRIBUTING. The three macOS tests that use the helper were repeated on
-`ebe1600` and passed.
-
-**The starred parts had failed at first**, with 23 failures from two causes in the setup:
-
-- 22: the default version of pnpm in the container was not in the Corepack cache. Every drill of pnpm without a named
-  version was reported as "not tested". `corepack prepare pnpm@11.17.0 --activate` was missing in CONTRIBUTING.
-- 1: a test took the pip of the base Python, which is 25.0.1 in that image. It let an hour-old version in although
-  `uploaded-prior-to` was in `pip.conf`, and the drill said so. The test now uses the pip on the `PATH`.
 
 **The container** was `python:3.12-slim` (Debian, arm64) with Python 3.12, as root, with `SYS_ADMIN` and without the seccomp
 and AppArmor profiles. In the same image with default rights, as an ordinary user, `installdrill examples/npm` stopped
 with exit code 2 and the reason. The four examples had the same exit codes as on macOS: 1, 0, 1 and 1.
 
-**On `86932dc`, the version before the third review,** these new tests fail: 6 of units, 6 of safety, 11 of sources and
-14 comparisons with real installs.
+**On `9ef0607`, the version before the fourth review,** 24 of the new tests fail: 13 of sources, 5 of installs and 6
+comparisons with real installs. On `86932dc`, the version before the third review, 37 of the tests that were new then failed.
 
-`tools/matrix.py` ran on `d15f054`, on macOS. Its 15 rows are equal to those in the README. The commands of the README
-were run in a fresh clone of `ebe1600`.
+`tools/matrix.py` ran on the same commit, on macOS. Its 15 rows are equal to those in the README. The commands of the
+README were run in a fresh clone of it. A project that declares pnpm 12 was refused with exit code 2 on both systems.
 
 ## 11. Licences
 

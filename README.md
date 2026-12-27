@@ -239,7 +239,7 @@ result is in the [journal](docs/ENGINEERING_JOURNAL.md).
 
 ### What was really run
 
-On 25 December 2026, on macOS 27.0.1 (Apple silicon), by `tools/matrix.py`:
+On 27 December 2026, on macOS 27.0.1 (Apple silicon), by `tools/matrix.py`:
 
 | Manager | Settings | fresh | transitive | lockfile | runner | script | tampered |
 |---|---|---|---|---|---|---|---|
