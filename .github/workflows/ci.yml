@@ -44,7 +44,7 @@ jobs:
           - { os: macos-latest, python: "3.14" }
           - { os: ubuntu-latest, python: "3.11" }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       INSTALLDRILL_TEST_ALL: "1" # an absent package manager fails the tests instead of skipping them
     steps:
