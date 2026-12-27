@@ -186,6 +186,8 @@ class Judge:
             return result(INCONCLUSIVE, f"the test did not work without your settings either; {free.why}")
         if seen.private:
             blind = self.attempt(action, package, look_for=FRESH, locked=locked, timeless=True)
+            if blind.code is None or blind.outside:
+                return result(INCONCLUSIVE, f"without publish times: {blind.why}", blind.outside)
             arrived = blind.ran if action == RUN else blind.version
             if arrived and self._too_young(arrived) and (action == RUN or blind.code == 0):
                 text += (

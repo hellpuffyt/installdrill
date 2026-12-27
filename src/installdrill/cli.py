@@ -125,7 +125,10 @@ def drill(
                 continue
             manager: Manager = SUPPORTED[name](name, shared, executable)
             manager.load()
-            started = manager.start()
+            started = None if manager.unsupported else manager.start()
+            if started is None or manager.unsupported:
+                not_tested.append({"manager": name, "reason": manager.unsupported})
+                continue
             if not manager.version:
                 line = telling_line(started.output, root, home)
                 hint = (

@@ -188,10 +188,18 @@ class Manager:
         env = {k: v for k, v in real.items() if k.upper().startswith(("PIP_", "NPM_CONFIG_", "UV_"))}
         env |= {"PATH": self.drill.trusted_path, "HOME": str(self.drill.home)}
         env |= {k: real[k] for k in ASKED_WITH if k in real}
+        for name in ASKED_WITH:
+            if any(part and not part.startswith("/") for part in real.get(name, "").split(":")):
+                self.found.doubt(f"{name}, which is a relative path (environment)")
         env |= {"npm_config_cache": str(case.root / "tmp"), "npm_config_update_notifier": "false"}
         env |= {"PYTHONDONTWRITEBYTECODE": "1", "TMPDIR": str(case.root / "tmp")}
         done = self.drill.wall.run(command, folder or case.project, env, reading=True)
         return done.output if done.code == 0 else None
+
+    @property
+    def unsupported(self) -> str:
+        """Why this version is not tested, if that is known. Asked before and after `start`."""
+        return ""
 
     def start(self) -> Finished:
         """Asks for the version inside the wall, where an absent version cannot be downloaded."""
@@ -220,7 +228,8 @@ class Node(Manager):
         if not answer.strip():
             found.doubt("the global npmrc, because npm did not say where it is")
         global_file = Path(answer.strip().splitlines()[-1]) if answer.strip() else Path("/nonexistent")
-        given = {k.lower(): v for k, v in drill.environ.items() if v}.get("npm_config_userconfig")
+        named = {k.lower(): v for k, v in drill.environ.items() if v}
+        given = named.get("npm_config_userconfig")
         config = drill.environ.get("XDG_CONFIG_HOME")
         usual = "Library/Preferences" if sys.platform == "darwin" else ".config"
         pnpm = (Path(config) if config else drill.home / usual) / "pnpm"
@@ -248,6 +257,14 @@ class Node(Manager):
         user = drill.home / ".npmrc"
         if given:
             user = drill.home / given[2:] if given.startswith("~/") else project / given
+        # `npm run` names both files also if they do not exist, but then in their usual places.
+        usual_global = Path(named.get("npm_config_global_prefix", "/nonexistent")) / "etc/npmrc"
+        for key, file, normal in (
+            ("userconfig", user, drill.home / ".npmrc"),
+            ("globalconfig", global_file, usual_global),
+        ):
+            if f"npm_config_{key}" in named and not file.exists() and file != normal:
+                found.doubt(f"{key}, which names a file that does not exist (environment)")
         self.files["home/.npmrc"] = npmrc(user, "user .npmrc")
         had = len(found.used)
         everywhere = npmrc(global_file, "global npmrc")
@@ -367,6 +384,15 @@ class Npm(Node):
 
 class Pnpm(Node):
     lockfile = "pnpm-lock.yaml"
+
+    @property
+    def unsupported(self) -> str:
+        """pnpm 12 keeps a lock in /tmp, outside the drill, and looks itself up in the registry."""
+        version = self.version or str(self.base.get("packageManager", "")).removeprefix("pnpm@")
+        major = re.match(r"\d+", version)
+        if major and int(major[0]) >= 12:
+            return f"pnpm {major[0]} is not supported yet; pnpm 9, 10 and 11 are"
+        return ""
 
     def command(self, action: str, package: str) -> list[str]:
         if action == INSTALL:

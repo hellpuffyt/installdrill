@@ -98,6 +98,45 @@ def test_an_empty_project_gives_no_doubt(world: World, manager: str) -> None:
     assert doubts(world, manager) == []
 
 
+@pytest.mark.parametrize(
+    ("manager", "name", "value"),
+    [
+        ("npm", "npm_config_globalconfig", "./g"),
+        ("npm", "NPM_CONFIG_USERCONFIG", "u"),
+        ("npm", "npm_config_userconfig", "${HOME}/u"),
+        ("npm", "npm_config_userconfig", "/nonexistent/u"),
+        ("npm", "npm_config_globalconfig", "/nonexistent/g"),
+        ("npm", "npm_config_prefix", "p"),
+        ("npm", "PREFIX", "~/p"),
+        ("npm", "DESTDIR", "d"),
+        ("pnpm", "pnpm_config_userconfig", "/nonexistent/u"),
+        ("pnpm", "XDG_CONFIG_HOME", "c"),
+        ("uv", "XDG_CONFIG_HOME", "c"),
+        ("uv", "XDG_CONFIG_DIRS", "/etc/xdg:c"),
+        ("pip", "XDG_CONFIG_HOME", "c"),
+    ],
+)
+def test_a_place_that_the_drill_may_not_find_is_a_doubt(
+    world: World, manager: str, name: str, value: str
+) -> None:
+    need("npm" if manager == "pnpm" else "pip3" if manager == "pip" else manager)
+    world.write(
+        {f"project/{ {'uv': 'pyproject.toml', 'pip': 'requirements.txt'}.get(manager, '.npmrc') }": ""}
+    )
+    assert doubts(world, manager) == []
+    world.monkeypatch.setenv(name, value)
+    assert doubts(world, manager)
+
+
+def test_the_usual_places_are_no_doubt_if_npm_run_names_them(world: World) -> None:
+    need("npm")
+    world.write({"project/package.json": "{}"})
+    world.monkeypatch.setenv("npm_config_userconfig", str(world.home / ".npmrc"))
+    world.monkeypatch.setenv("npm_config_globalconfig", "/nonexistent/etc/npmrc")
+    world.monkeypatch.setenv("npm_config_global_prefix", "/nonexistent")
+    assert doubts(world, "npm") == []
+
+
 def doubts(world: World, manager: str) -> list[str]:
     found: list[str] = []
 

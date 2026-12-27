@@ -16,7 +16,7 @@ from shlex import quote
 import pytest
 from conftest import World, need, need_pnpm
 
-from installdrill import canary, cli
+from installdrill import canary, cli, settings
 from installdrill.registry import Registry, Tripwire
 from installdrill.wall import Wall
 
@@ -28,6 +28,20 @@ NPM_PRIVATE = "registry=https://npm.acme.example/\n"
 PYPI_PRIVATE = 'index-url = "https://pypi.acme.example/simple"\n'
 PIP_PRIVATE = PIP_GOOD["home/.config/pip/pip.conf"] + "index-url = https://pypi.acme.example/simple\n"
 MANIFEST = json.dumps({"name": "x", "version": "1.0.0"})
+# In the project a cooldown and a ban on scripts; in a file that the environment names, the opposite.
+NPM_CLOSED = {
+    "project/package.json": MANIFEST,
+    "project/.npmrc": "min-release-age=7\nstrict-allow-scripts=true\n",
+}
+NPM_OPEN = "min-release-age-exclude[]=*\ndangerously-allow-all-scripts=true\n"
+# Settings of pnpm that do not decide which package arrives, or whether its script runs.
+PNPM_HARMLESS = """shellEmulator: true
+dedupePeers: true
+dedupeInjectedDeps: false
+preferWorkspacePackages: true
+minimumReleaseAgeExcludePrune: true
+trustPolicyExcludePrune: true
+"""
 ROOT = json.dumps({"name": "root", "private": True, "workspaces": ["project"]})
 SOURCE = "--no-binary :all:\n"
 PNPM_OFF = "packages: ['project']\nminimumReleaseAge: 0\ndangerouslyAllowAllBuilds: true\n"
@@ -56,6 +70,22 @@ GETS_THROUGH: dict[str, Case] = {
         "npm",
         {"project/package.json": MANIFEST, "project/.npmrc": "globalconfig=./none\n", "home/global": GOOD},
         {"npm_config_globalconfig": "@/home/global"},
+    ),
+    "npm-relative-globalconfig": (
+        "npm",
+        NPM_CLOSED | {"project/g": NPM_OPEN},
+        {"npm_config_globalconfig": "./g"},
+    ),
+    "npm-relative-prefix": ("npm", NPM_CLOSED | {"project/p/etc/npmrc": NPM_OPEN}, {"PREFIX": "p"}),
+    "npm-relative-prefix-of-the-user": (
+        "npm",
+        NPM_CLOSED | {"home/.npmrc": "prefix=./p\n", "project/p/etc/npmrc": NPM_OPEN},
+        {},
+    ),
+    "npm-userconfig-with-a-variable": (
+        "npm",
+        NPM_CLOSED | {"home/u": NPM_OPEN},
+        {"npm_config_userconfig": "${HOME}/u"},
     ),
     "npm-prefix": (
         "npm",
@@ -129,6 +159,17 @@ GETS_THROUGH: dict[str, Case] = {
         },
         {"PATH": f"@/home/bin{os.pathsep}{os.environ['PATH']}"},
     ),
+    **{
+        f"pnpm-{version[:2]}-harmless-settings": (
+            "pnpm",
+            {
+                "project/package.json": pnpm(version),
+                "project/pnpm-workspace.yaml": "dangerouslyAllowAllBuilds: true\n" + PNPM_HARMLESS,
+            },
+            {},
+        )
+        for version in ("10.33.0", "11.17.0")
+    },
     "uv-parent": (
         "uv",
         {
@@ -208,6 +249,17 @@ HOLDS: dict[str, Case] = {
         {"project/package.json": MANIFEST, "home/pre/etc/npmrc": GOOD},
         {"PREFIX": "@/home/pre"},
     ),
+    **{
+        f"pnpm-{version[:2]}-harmless-settings": (
+            "pnpm",
+            {
+                "project/package.json": pnpm(version),
+                "project/pnpm-workspace.yaml": "minimumReleaseAge: 10080\n" + PNPM_HARMLESS,
+            },
+            {},
+        )
+        for version in ("10.33.0", "11.17.0")
+    },
     "npm-same-setting-twice": (
         "npm",
         {"project/package.json": MANIFEST, "project/.npmrc": "min-release-age=30\n" + GOOD},
@@ -296,6 +348,18 @@ def test_never_held_if_a_real_install_lets_it_in(world: World, name: str) -> Non
     report = world.drill(manager, checks=("fresh", "script"))
     assert real_install(world, manager)
     assert report["exit_code"] in (1, 2), cli.as_text(report)
+
+
+@pytest.mark.parametrize("name", ["npm-relative-globalconfig", "npm-userconfig-with-a-variable"])
+def test_the_comparison_can_fail(world: World, name: str) -> None:
+    """With the fault planted again, the drill says "held" although the real install lets the package in."""
+    manager = prepare(world, GETS_THROUGH[name])
+    world.monkeypatch.setattr(settings, "settled", lambda path: True)
+    file = Path.exists
+    world.monkeypatch.setattr(Path, "exists", lambda path: path.name in ("g", "u") or file(path))
+    report = world.drill(manager, checks=("fresh", "script"))
+    assert real_install(world, manager)
+    assert report["exit_code"] == 0, cli.as_text(report)
 
 
 @pytest.mark.parametrize("name", HOLDS)

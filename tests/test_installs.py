@@ -1,14 +1,16 @@
 """Real installs with the package managers on this machine."""
 
 import json
+import os
 from pathlib import Path
 from shlex import quote
 
 import pytest
 from conftest import World, need, need_pnpm
 
-from installdrill import settings
-from installdrill.managers import Manager
+from installdrill import cli, settings
+from installdrill.managers import Case, Manager
+from installdrill.wall import Finished
 
 THROUGH, HELD, NONE = "got through", "held", "not applicable"
 ALL = ("fresh", "transitive", "lockfile", "runner", "script", "tampered", "lookalike")
@@ -182,6 +184,51 @@ def test_minutes_that_were_meant_as_days(world: World) -> None:
     assert entry["checks"][0]["verdict"] == THROUGH
     assert "published 1 hour ago" in entry["checks"][0]["detail"]
     assert entry["cooldown"]["written"] == "7 minutes"
+
+
+@pytest.mark.parametrize(("value", "frozen"), [("true", HELD), ("false", "inconclusive")])
+def test_pnpm_11_without_a_lockfile_has_no_locked_install(world: World, value: str, frozen: str) -> None:
+    pnpm_project(world, "11.17.0", f"minimumReleaseAge: 10080\nlockfile: {value}\n")
+    found = world.verdicts("pnpm", checks=("fresh", "lockfile"))
+    assert found == {"fresh": HELD, "lockfile": frozen}
+
+
+@pytest.mark.parametrize("declared", [True, False])
+def test_pnpm_12_is_refused_before_any_install(world: World, declared: bool) -> None:
+    """Declared in package.json it is not even started. Otherwise it is only asked for its version."""
+    need("npm")
+    manifest = {"name": "x"} | ({"packageManager": "pnpm@12.30.1+sha512.0a"} if declared else {})
+    world.write({"project/package.json": json.dumps(manifest)})
+    world.write({"home/bin/pnpm": "#!/bin/sh\necho 12.30.1\n"})
+    (world.home / "bin/pnpm").chmod(0o755)
+    world.monkeypatch.setenv("PATH", f"{world.home / 'bin'}{os.pathsep}{os.environ['PATH']}")
+    commands: list[list[str]] = []
+    run = Manager.run
+
+    def watched(manager: Manager, command: list[str], case: Case, own: bool) -> Finished:
+        commands.append(command[1:])
+        return run(manager, command, case, own)
+
+    world.monkeypatch.setattr(Manager, "run", watched)
+    report = world.drill("pnpm")
+    assert commands == ([] if declared else [["--version"]])
+    assert report["exit_code"] == 2
+    assert not report["managers"]
+    assert "pnpm: NOT TESTED (pnpm 12 is not supported yet" in cli.as_text(report)
+
+
+def test_a_time_limit_without_publish_times_is_not_a_pass(world: World) -> None:
+    pnpm_project(world, "10.33.0", "minimumReleaseAge: 10080\n", "registry=https://npm.acme.example/\n")
+    assert world.verdicts("pnpm", checks=("fresh",)) == {"fresh": HELD}
+    run = Manager.run
+
+    def slow(manager: Manager, command: list[str], case: Case, own: bool) -> Finished:
+        return Finished(None, "") if manager.drill.registry.timeless else run(manager, command, case, own)
+
+    world.monkeypatch.setattr(Manager, "run", slow)
+    check = world.drill("pnpm", checks=("fresh",))["managers"][0]["checks"][0]
+    assert check["verdict"] == "inconclusive"
+    assert check["detail"] == "without publish times: it was stopped after the time limit"
 
 
 def test_pnpm_trusts_the_lockfile_if_told_to(world: World) -> None:

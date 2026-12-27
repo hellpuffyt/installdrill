@@ -28,7 +28,7 @@ NPM_KEYS = """
     only-built-dependencies never-built-dependencies ignored-built-dependencies permissions
     side-effects-cache verify-deps-before-run
     allow-git allow-remote allow-file allow-directory block-exotic-subdeps
-    package-lock prefer-frozen-lockfile frozen-lockfile verify-store-integrity
+    lockfile package-lock prefer-frozen-lockfile frozen-lockfile verify-store-integrity
     save-exact save-prefix resolution-mode registry-supports-time-field
     replace-registry-host node-linker hoist shamefully-hoist pm-on-fail
     manage-package-manager-versions
@@ -48,6 +48,7 @@ HARMLESS = {
         access allowed-deprecated-versions audit audit-config audit-level auth-type
         auto-install-peers bin-links browser ca cache cache-dir cache-max cache-min cafile catalog
         catalog-mode catalogs cert child-concurrency color commit-hooks dedupe-direct-deps
+        dedupe-injected-deps dedupe-peers
         deploy-all-files depth editor enable-pre-post-scripts engine-strict extend-node-path
         fetch-retries fetch-retry-factor fetch-retry-maxtimeout fetch-retry-mintimeout fetch-timeout
         foreground-scripts format-package-lock fund git git-checks git-tag-version global-bin-dir
@@ -55,13 +56,17 @@ HARMLESS = {
         ignore-workspace-root-check init-author-email init-author-name init-author-url init-license
         init-module init-type init-version init.author.email init.author.name init.author.url
         init.license init.module init.version key legacy-peer-deps link-workspace-packages
-        local-address loglevel logs-dir logs-max maxsockets message modules-dir network-concurrency
+        local-address loglevel logs-dir logs-max maxsockets message
+        minimum-release-age-exclude-prune modules-dir network-concurrency
         no-proxy node-gyp node-version noproxy omit optional overrides package-extensions
         package-import-method patched-dependencies peer-dependency-rules prefer-offline
+        prefer-workspace-packages
         production progress provenance proxy public-hoist-pattern reporter save save-peer
-        save-workspace-protocol shared-workspace-lockfile sign-git-commit sign-git-tag state-dir
+        save-workspace-protocol shared-workspace-lockfile shell-emulator sign-git-commit
+        sign-git-tag state-dir
         store-dir strict-peer-dependencies strict-peer-deps strict-ssl supported-architectures
-        tag-version-prefix timing umask unicode update-config update-notifier user-agent
+        tag-version-prefix timing trust-policy-exclude-prune umask unicode
+        update-config update-notifier user-agent
         virtual-store-dir workspace-concurrency workspaces
     """.split(),
     "uv": """
@@ -92,12 +97,12 @@ CREDENTIALS = re.compile(
 # Other names that a report may show. They are never copied, and each is a doubt.
 SHOWN = {
     "npm": """
-        config-dependencies config-dir cpu dedupe-injected-deps dedupe-peer-dependents dedupe-peers
-        force global global-pnpmfile globalconfig ignore-pnpmfile include include-workspace-root
-        install-links install-strategy libc location lockfile lockfile-dir lockfile-version
+        config-dependencies config-dir cpu dedupe-peer-dependents force global global-pnpmfile
+        globalconfig ignore-pnpmfile include include-workspace-root
+        install-links install-strategy libc location lockfile-dir lockfile-version
         named-registries node-options npmrc-auth-file offline os package package-lock-only
         pnpmfile pnpmfile.cjs pnpmfile.mjs prefer-online prefix registries registry script-shell
-        shell-emulator shrinkwrap tag userconfig workspace
+        shrinkwrap tag userconfig workspace
     """.split(),
     "uv": """
         default-index extra-index-url find-links format frozen ignore-error-codes index index-url
@@ -155,6 +160,7 @@ class Settings:
         name = plain(key.removeprefix("pnpm.").lstrip("-"))
         harmless = name in _HARMLESS[self.family]
         # The drill looks for these files itself: npm says where, and the environment is followed.
+        # If that could lead to another place, `settled` makes them a doubt.
         if self.family == "npm" and (place, name) in {
             ("user .npmrc", "prefix"),
             ("environment", "prefix"),
@@ -186,6 +192,11 @@ def unsafe(text: str) -> bool:
 
 
 # npm and pnpm ------------------------------------------------------------------------------------
+
+
+def settled(path: str) -> bool:
+    """Whether npm in the project and the drill elsewhere find the same place under this name."""
+    return path.startswith(("/", "~/")) and "${" not in path
 
 
 LINE_END = r"\r\n|\r|\n"  # splitlines() would end a line at more characters than npm and pnpm do
@@ -220,6 +231,8 @@ def npmrc(text: str, place: str, registry: str, found: Settings) -> str:
             found.keep(place, key.removesuffix("[]"), value.strip("\"'") or "true")
         else:
             found.drop(place, key if equals else "", number)
+            if plain(key) == "prefix" and not settled(value.strip("\"'")):
+                found.doubt(f"prefix, which depends on the directory or a variable ({place}, line {number})")
     return "\n".join([*lines, ""])
 
 
@@ -335,6 +348,11 @@ def npm_environment(manager: str, environ: dict[str, str], registry: str, found:
             found.keep("environment", key, value)
         else:
             found.drop("environment", key)
+            if key in ("userconfig", "globalconfig", "prefix"):
+                if name.lower().startswith("pnpm"):
+                    found.doubt(f"pnpm_config_{key} (environment)")
+                elif not settled(value):
+                    found.doubt(f"{key}, which depends on the directory or a variable (environment)")
     return kept
 
 
